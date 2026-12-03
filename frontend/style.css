@@ -517,3 +517,30 @@ body.pagina-articolo .brand-mark svg { width: 20px; height: 20px; }
   body.pagina-articolo .go { width: auto; order: 0; }
   body.pagina-articolo main { padding-top: 44px; }
 }
+
+/* --- Fase 2: rete interna (indice dell'atto, prec/succ, rinvii, codici in home) --- */
+.bc-part { max-width: 42ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.article-text a.rinvio { color: inherit; text-decoration: underline;
+  text-decoration-color: var(--gold); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.article-text a.rinvio:hover { color: var(--gold-2); }
+.art-nav { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line);
+  font-size: 14px; flex-wrap: wrap; }
+.art-nav a { color: var(--ink-soft); text-decoration: none; font-weight: 500; }
+.art-nav a:hover { color: var(--ink); text-decoration: underline; }
+.hub { padding: 24px 26px; }
+.hub h1 { font-family: "Fraunces", Georgia, serif; font-weight: 600; font-size: 26px;
+  color: var(--ink); margin: 8px 0 6px; }
+.hub-sub { color: var(--ink-soft); margin: 0 0 14px; }
+.hub-gruppo { margin-top: 18px; scroll-margin-top: 16px; }
+.hub-gruppo h2.index-part { font-size: 13px; letter-spacing: .03em; margin: 0 0 8px; }
+.hub .voci, .codici-lista { list-style: none; padding: 0; margin: 0; display: flex;
+  flex-wrap: wrap; gap: 6px; }
+.hub .voci a.voce, a.voce { display: inline-block; text-decoration: none; }
+.codici-lista { gap: 10px; margin-top: 6px; }
+.codici-lista a { display: inline-block; padding: 8px 14px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--ink); text-decoration: none;
+  font-weight: 500; background: var(--surface); }
+.codici-lista a:hover { border-color: var(--gold); }
+body.has-results .codici, body.embed .codici { display: none; }
+@media (max-width: 640px) { .hub { padding: 18px 16px; } .hub h1 { font-size: 22px; } }

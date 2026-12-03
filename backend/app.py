@@ -139,6 +139,15 @@ def _resolve_ref(q: Query):
     return ref, label
 
 
+def _condivisibile(q: Query, page_url, ref) -> Optional[str]:
+    """URL da mettere nella barra del browser al posto di ?q=. Solo se la ricerca e'
+    un puro riferimento (o dal form strutturato) e senza data storica: altrimenti
+    ricaricando si perderebbero le parole della richiesta o la data."""
+    if not page_url or getattr(ref, "vigenza", None):
+        return None
+    return page_url if (q.tipo or pagine.solo_riferimento(q.query or "")) else None
+
+
 @app.post("/api/articolo")
 def articolo(q: Query):
     """Articolo preciso, OPPURE indice della legge se la ricerca e' per parole chiave."""
@@ -152,7 +161,8 @@ def articolo(q: Query):
         article = pagine.articolo_api(ref)
         return {"ok": True, "mode": "article", "label": label,
                 "reference_found": True, "article": article,
-                "page_url": article.get("page_url")}
+                "page_url": article.get("page_url"),
+                "url_condivisibile": _condivisibile(q, article.get("page_url"), ref)}
 
     # 2) Legge senza articolo, o parola chiave -> INDICE / voci della legge
     law = ref or resolve_law(q.query or label)
@@ -161,7 +171,8 @@ def articolo(q: Query):
         if idx:
             return {"ok": True, "mode": "index", "label": idx["label"],
                     "reference_found": True, "index": idx,
-                    "page_url": idx.get("page_url")}
+                    "page_url": idx.get("page_url"),
+                    "url_condivisibile": _condivisibile(q, idx.get("page_url"), law)}
 
     # 3) Nessuna legge individuata -> solo ricerca web (interpretazione/giurisprudenza)
     return {"ok": True, "mode": "none", "label": label,

@@ -217,7 +217,11 @@ def indice_api(law) -> Optional[dict]:
     d = hit["data"]
     short = law.short()
     groups = [{"partition": g["partition"],
-               "articles": [{"num": n.replace("-", " "), "q": f"art {n.replace('-', ' ')} {short}",
+               # Codici: "art 3 codice penale", NON "art 3 regio decreto 1398/1930", che
+               # perde l'allegato e apre l'art. 3 del decreto di approvazione.
+               "articles": [{"num": n.replace("-", " "),
+                             "q": atto.query(n.replace("-", " ")) if atto
+                             else f"art {n.replace('-', ' ')} {short}",
                              "url": catalogo.path_articolo(slug, n) if atto else None}
                             for n in g["nums"]]} for g in d.get("groups", [])]
     return {"ok": True, "act_title": d.get("act_title", ""), "label": d.get("act_title", ""),
@@ -237,17 +241,42 @@ _TESTO_RUB = re.compile(r"^\s*art(?:icolo)?\.?\s*\d+(?:[\s-]*(?:" + _LAT + r"))?
                         r"\(([^()]{3,160})\)", re.I)
 
 
-def rubrica(heading: str, text: str = "") -> str:
+_RIGA_ART = re.compile(r"^\s*art(?:icolo)?\.?\s*\d+(?:[\s-]*(?:" + _LAT + r"))?\s*\.?\s*$", re.I)
+
+
+def _riga_rubrica(text: str) -> str:
+    """Rubrica SENZA parentesi sulla riga dopo "Art. N" (es. 416-bis c.p.:
+    "Art. 416-bis.\nAssociazioni di tipo mafioso anche straniere\nChiunque...").
+
+    Si accetta solo una riga con la FORMA di un titolo: breve, senza punteggiatura
+    finale di periodo, che non inizia con un numero di comma, seguita da altro testo.
+    Nel dubbio nessuna rubrica: un title piu' povero e' meglio di uno sbagliato."""
+    righe = [r.strip() for r in (text or "").split("\n") if r.strip()]
+    if len(righe) < 3 or not _RIGA_ART.match(righe[0]):
+        return ""
+    r = righe[1]
+    if (len(r) > 100 or len(r.split()) > 14 or r[-1] in ".;:,"
+            or not r[0].isupper() or "((" in r or re.match(r"^\d", r)):
+        return ""
+    return re.sub(r"\s+", " ", r)
+
+
+def rubrica(heading: str, text: str = "", riga: bool = True) -> str:
     """'Art. 2043 — (Risarcimento per fatto illecito)' -> 'Risarcimento per fatto illecito'.
 
-    Per molti articoli Normattiva mette in intestazione solo "Art. 2043" e la rubrica
-    sta in apertura del testo: "Art. 2043. (Risarcimento per fatto illecito). Qualunque..."
-    In quel caso si prende da li', ma SOLO se e' tra parentesi (forma certa)."""
+    Ordine: 1) intestazione Normattiva; 2) "(Rubrica)" tra parentesi in apertura del
+    testo; 3) riga-titolo senza parentesi (riga=False per gli atti che non hanno
+    rubriche ufficiali, come la Costituzione: li' non si inventa niente)."""
     r = re.sub(r"\s+", " ", _HEAD_ART.sub("", heading or "")).strip(" ()[]—–-.:")
     if r:
         return r
-    m = _TESTO_RUB.match(text or "")
-    return re.sub(r"\s+", " ", m.group(1)).strip(" .") if m else ""
+    # "((...))" = marcatori Normattiva delle parti modificate: per RICONOSCERE la
+    # rubrica si tolgono (il testo mostrato resta com'e').
+    text = re.sub(r"\(\(|\)\)", "", text or "")
+    m = _TESTO_RUB.match(text)
+    if m:
+        return re.sub(r"\s+", " ", m.group(1)).strip(" .")
+    return _riga_rubrica(text) if riga else ""
 
 
 def _taglia(s: str, n: int) -> str:
@@ -272,9 +301,11 @@ def _data_it(ts: float) -> str:
 _RINVIO = re.compile(r"\b(art(?:icolo|\.)\s*)(\d{1,4})(?:[\s-]?(" + _LAT + r"))?\b", re.I)
 _PRE_COMMA = (r"^[\s,]*(?:(?:\w+\s+comma|comma\s+\S+?|n(?:umero|\.)\s*\d+\)?|"
               r"lettera\s+\w\)?|numero\s+\d+)[\s,]*)*")
-_ALTRO_ATTO = re.compile(_PRE_COMMA + r"(?:del\b|dell[a'’o]?\b|dei\b|delle\b|degli\b|di\s+cui|d\.|l\.|"
-                         r"legge|decreto|codice|cod\.|c\.\s?[cpn]|r\.\s?d|t\.\s?u|testo|disp|"
-                         r"regolamento|regio|n\.)", re.I)
+# Sigla di un atto SUBITO dopo il numero ("art. 5 l. 241/1990", "art. 3 d.lgs. 196/2003").
+# Le forme "del/della ..." le valuta _rinvio_esterno sull'intera proposizione.
+_ALTRO_ATTO = re.compile(_PRE_COMMA + r"(?:d\.\s?lgs|d\.\s?l\.|d\.\s?p\.\s?r|l\.\s|legge\b|"
+                         r"decreto\b|r\.\s?d\.|t\.\s?u\.|reg\.|(c\.\s?p\.\s?[cp]\.?|c\.\s?[cp]\.))",
+                         re.I)
 _STESSO_ATTO = re.compile(_PRE_COMMA + r"(?:del\s+presente\s+codice|di\s+questo\s+codice|"
                           r"della\s+presente\s+legge|del\s+presente\s+decreto|"
                           r"della\s+(?:presente\s+)?costituzione)", re.I)
@@ -282,14 +313,59 @@ _ATTO_PRIMA = re.compile(r"(?:\bn\.\s*\d+\s*,?|\b(?:legge|decreto|d\.\s?lgs\.?|d
                          r"d\.\s?p\.\s?r\.|r\.\s?d\.|codice|cod\.)[^.;:]{0,40})\s*$", re.I)
 
 
+_NOTE = re.compile(r"\n\s*-{5,}\s*\n")
+# Un atto nominato nella proposizione che segue il rinvio ("..., commi 3-bis e 3-quater,
+# del codice di procedura penale"): se non e' l'atto della pagina, il rinvio e' esterno.
+_ATTO_NOMINATO = re.compile(
+    r"\b(?:del|della|dello|dei|delle|dal|dalla|nel|nella)\s+"
+    r"((?:presente\s+)?(?:codice(?:\s+(?:di\s+procedura\s+)?(?:civile|penale))?|legge|decreto|"
+    r"testo\s+unico|regolamento|costituzione|disposizioni)|d\.\s?lgs|d\.\s?l\.|d\.\s?p\.\s?r|r\.\s?d"
+    r"|c\.\s?p\.\s?[cp]\.?|c\.\s?[cp]\.)", re.I)
+_PROPRI = {"codice-civile": ("presente codice", "codice civile", "c.c.", "c. c."),
+           "codice-penale": ("presente codice", "codice penale", "c.p.", "c. p."),
+           "codice-procedura-civile": ("presente codice", "codice di procedura civile", "c.p.c."),
+           "codice-procedura-penale": ("presente codice", "codice di procedura penale", "c.p.p."),
+           "costituzione": ("costituzione", "presente costituzione")}
+
+
+def _rinvio_esterno(dopo: str, atto: catalogo.Atto) -> bool:
+    """True se la proposizione dopo il numero nomina un ALTRO atto."""
+    # fine della proposizione: ";", fine frase (". Il contratto...") o un altro rinvio
+    stop = re.search(r";|\.\s+[A-ZÀ-Ý]|\b[Aa]rt(?:icol[oi]|t?\.)", dopo)
+    prop = dopo[:stop.start()] if stop else dopo
+    m = _ATTO_NOMINATO.search(prop)
+    if not m:
+        return False
+    nome = re.sub(r"\s+", " ", m.group(1).lower()).rstrip(".")
+    return not any(nome == p.rstrip(".") or nome == p for p in _PROPRI.get(atto.slug, ()))
+
+
 def testo_con_rinvii(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Markup:
+    """Solo nel CORPO dell'articolo. Dopo la riga di trattini Normattiva mette le note
+    "AGGIORNAMENTO (n)": li' "art. 7" e' un articolo dell'atto MODIFICATIVO
+    ("La L. 646/1982 ha disposto (con l'art. 7 ...)"), non di questo. Bug trovato
+    sul testo reale dell'art. 416-bis c.p. prima del rilascio."""
+    testo = testo or ""
+    note = _NOTE.search(testo)
+    corpo, coda = (testo[:note.start()], testo[note.start():]) if note else (testo, "")
+    return Markup("").join([_collega(corpo, atto, art, nums), escape(coda)])
+
+
+def _collega(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Markup:
     out, pos = [], 0
-    for m in _RINVIO.finditer(testo or ""):
+    for m in _RINVIO.finditer(testo):
         n = catalogo.norm_articolo(m.group(2) + (f"-{m.group(3).lower()}" if m.group(3) else ""))
         dopo, prima = testo[m.end():m.end() + 70], testo[max(0, m.start() - 50):m.start()]
+        if _rinvio_esterno(testo[m.end():m.end() + 120], atto):
+            continue
         stesso = bool(_STESSO_ATTO.match(dopo))
+        sigla = _ALTRO_ATTO.match(dopo)
+        sigla_esterna = bool(sigla) and not (
+            sigla.group(1) and re.sub(r"\s", "", sigla.group(1).lower()).rstrip(".") ==
+            atto.abbr.replace(" ", "").lower().rstrip("."))
         if (not n or n == art or n not in nums or _ATTO_PRIMA.search(prima)
-                or (_ALTRO_ATTO.match(dopo) and not stesso)):
+                or re.search(r"\bcon\s+l['’]?\s*$", prima, re.I)
+                or (sigla_esterna and not stesso)):
             continue
         if stesso and "costituzione" in dopo[:60].lower() and atto.slug != "costituzione":
             continue
@@ -297,7 +373,7 @@ def testo_con_rinvii(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Ma
         out.append(Markup('<a class="rinvio" href="{}">{}</a>').format(
             catalogo.path_articolo(atto.slug, n), testo[m.start():m.end()]))
         pos = m.end()
-    out.append(escape((testo or "")[pos:]))
+    out.append(escape(testo[pos:]))
     return Markup("").join(out)
 
 
@@ -323,10 +399,14 @@ def navigazione(atto: catalogo.Atto, art: str, idx: Optional[dict]) -> dict:
 
 def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
                     fetched_at: float, idx: Optional[dict] = None) -> dict:
-    rub = rubrica(a.get("article_heading", ""), a.get("text", ""))
+    rub = rubrica(a.get("article_heading", ""), a.get("text", ""),
+                  riga=atto.slug != "costituzione")
     nome_art = f"Art. {art} {atto.abbr}"
     h1 = f"Art. {art} {atto.nome}" + (f" — {rub}" if rub else "")
-    title = nome_art + (f" — {_taglia(rub, 58 - len(nome_art))}" if rub else "")
+    # Senza rubrica (Costituzione, articoli senza titolo): nome completo dell'atto e
+    # "testo vigente", che e' cio' che la pagina garantisce. Mai una rubrica inventata.
+    title = (nome_art + f" — {_taglia(rub, 58 - len(nome_art))}") if rub else \
+        f"Art. {art} {atto.nome} — testo vigente"
     meta = []
     if a.get("act_title"):
         meta.append(("Atto", a["act_title"]))

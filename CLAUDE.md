@@ -118,10 +118,47 @@ Progetto completo: `docs/design-pagine-articolo.md`. URL `/{atto}/art-{n}` (es.
   richiamare `/api/articolo`. Hero compatto (`body.pagina-articolo`).
 - Nell'HTML indicizzato SOLO il testo normativo (art. 5 L. 633/1941). Interpretazione e
   giurisprudenza restano caricate dal browser (estratti di terzi, duplicati, ricerca live).
-- Test: `backend/test_pagine.py` (20, senza rete; serve `httpx` per TestClient).
+- Test: `backend/test_pagine.py` (38, senza rete; serve `httpx` per TestClient).
+
+## Velocita' + fase 2 "rete interna" (2026-12-03)
+Misure in produzione PRIMA: `/api/fonti` 20 s con **zero** risultati (motori scrapati
+bloccati da Railway, 20 s di timeout per motore, in sequenza); `/api/articolo` 1,4-5 s
+a ogni ricerca (Normattiva senza cache).
+- `search.py`: timeout `(3.05, SEARCH_READ_TIMEOUT=7)`; **interruttore** per motore
+  (`Bloccato` = timeout/HTTP/challenge; 2 fallimenti -> motore saltato 5 min, raddoppia
+  fino a 1 h; "zero risultati" NON e' un blocco); **cache risultati** non vuoti in
+  memoria (`SEARCH_CACHE_TTL`, 6 h). Stato motori in `/api/health` -> `motori`.
+- `/api/articolo` e l'indice passano dalla **cache SQLite delle pagine** (`pagine.articolo_api`,
+  `pagine.indice_api`; `limita=False`: le persone non fanno la coda dietro al crawler).
+  Risposta con `estratto_il` (data di estrazione Normattiva, mostrata in pagina = certezza
+  della fonte), `page_url` e `url_condivisibile` (solo per ricerche di puro riferimento:
+  `pagine.solo_riferimento`). Frontend: `/api/fonti` parte in PARALLELO con l'articolo.
+- `Server-Timing` su ogni risposta; log `lento:` oltre 3 s.
+- ⚠️ **Bug trovato (era in produzione): indice dei codici.** `_parse_index` scartava le
+  etichette "art. N" e non filtrava l'allegato -> l'indice del c.c. erano i 2 articoli del
+  R.D. di approvazione (sitemap c.c. 4 URL, c.p. 6, c.p.c. 3). Ora filtra
+  `flagTipoArticolo=allegato` (fixture reale `fixtures/cc_indice.html`). `VERSIONE_DATI=3`.
+- ⚠️ **Trappola: query dei chip dell'indice.** Per i codici va `atto.query(n)`
+  ("art 3 codice penale"); `ref.short()` ("regio decreto 1398/1930") perde l'allegato e
+  apre l'art. 3 del DECRETO. Test di andata e ritorno.
+- Suffissi latini: `catalogo.LATINI` == `normattiva.ORDINALI` (test). Normattiva usa anche
+  `noviesdecies`, `quindecies`, `sexdecies` (c.c. 2409-noviesdecies, 2545-quindecies).
+- Fase 2: pagina indice `/{atto}` (registrata PER ULTIMA in app.py), sezione "Codici e
+  Costituzione" in home, breadcrumb con partizione + `BreadcrumbList`, prec/succ (dall'indice
+  in cache via `Store.peek`, mai bloccante), `/?q=<puro riferimento>` -> 302.
+- **Rinvii interni** (`pagine.testo_con_rinvii`): solo nel CORPO (le note "AGGIORNAMENTO"
+  dopo la riga di trattini citano articoli dell'atto MODIFICATIVO), solo numeri presenti
+  nell'indice, niente se la proposizione nomina un altro atto ("..., commi 3-bis e 3-quater,
+  del codice di procedura penale") o se c'e' una sigla esterna. Regola: meglio un rinvio
+  mancato che uno sbagliato. Casi reali c.p. 157/416-bis e c.c. 1418 nei test.
+- Rubriche: anche senza parentesi sulla riga dopo "Art. N" (416-bis c.p.) e dentro i
+  marcatori di modifica `(( ))`. **Mai per la Costituzione** (non ha rubriche ufficiali):
+  title "Art. 21 Costituzione — testo vigente".
+- `_parse_updates` restituiva frammenti di HTML ("AggiornamentiAllArticolo?..."): ora `[]`.
+  Le note vere sono gia' nel testo.
 
 ## Test (`backend/test_banche.py`)
-18 test **senza rete**: i provider sono sostituiti con una finta SERP, cosi' la logica
+21 test **senza rete**: i provider sono sostituiti con una finta SERP, cosi' la logica
 (deduplica, restrizione al dominio, attribuzione, degrado a vuoto, trigger della genesi)
 e' verificabile in modo deterministico.
 ```bash

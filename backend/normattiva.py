@@ -79,7 +79,7 @@ def _clean(node) -> str:
 ORDINALI = {"bis": 2, "ter": 3, "quater": 4, "quinquies": 5, "sexies": 6, "septies": 7,
             "octies": 8, "novies": 9, "nonies": 9, "decies": 10, "undecies": 11,
             "duodecies": 12, "terdecies": 13, "quaterdecies": 14, "quinquiesdecies": 15,
-            "sexiesdecies": 16, "septiesdecies": 17, "octiesdecies": 18, "duodevicies": 18,
+            "sexiesdecies": 16, "quindecies": 15, "sexdecies": 16, "septiesdecies": 17, "octiesdecies": 18, "duodevicies": 18,
             "novesdecies": 19, "noviesdecies": 19, "undevicies": 19, "vicies": 20}
 
 
@@ -204,13 +204,12 @@ def _parse_article(html: str) -> tuple[str, str, str]:
 
 
 def _parse_updates(page_html: str, articolo: Optional[str]) -> list:
-    """Estrae le note di aggiornamento visibili nella pagina dell'atto."""
-    updates = []
-    for m in re.finditer(r"aggiornament[oi][^<]{0,120}", page_html, re.I):
-        s = re.sub(r"\s+", " ", m.group(0)).strip()
-        if s and s.lower() != "aggiornamenti all'articolo" and s not in updates:
-            updates.append(s)
-    return updates[:5]
+    """Non estrae piu' nulla: cercava "aggiornamento" nell'HTML GREZZO e restituiva
+    frammenti di attributi e URL ("AggiornamentiAllArticolo?art.data..."), mostrati
+    all'utente come "Aggiornamenti" (contenuto illeggibile, vincolo violato). Le note
+    di aggiornamento VERE sono gia' nel testo dell'articolo, complete, dopo la riga
+    di trattini ("AGGIORNAMENTO (n)"). Il campo resta per compatibilita' dell'API."""
+    return []
 
 
 def fetch_article(ref: LawRef) -> ArticleResult:

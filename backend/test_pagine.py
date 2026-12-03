@@ -328,6 +328,185 @@ def test_versione_dati_svuota_la_cache_vecchia():
     assert st2._row("art:codice-penale:416-bis") is None
 
 
+
+# --------------------------------------------- indice dei codici (bug sitemap)
+_FIX_CC = Path(__file__).resolve().parent / "fixtures" / "cc_indice.html"
+
+
+def test_indice_codice_solo_articoli_dell_allegato():
+    """Bug produzione: l'indice del c.c. dava i 2 articoli del R.D. di approvazione
+    (flagTipoArticolo=0) invece dei 3.218 del codice (allegato 2, etichette "art. N").
+    Fixture = pagina Normattiva reale ridotta, con corpo, allegato 1 e allegato 2."""
+    html = _FIX_CC.read_text()
+    groups = normattiva._parse_index(html, catalogo.CATALOGO["codice-civile"].ref)
+    nums = [a["num"] for g in groups for a in g["articles"]]
+    attesi = []
+    for link, lab in re.findall(r"showArticle\('(/atto/caricaArticolo\?[^']+)'[^>]*>([^<]+)</a>", html):
+        lab = lab.strip()
+        if "flagTipoArticolo=2" in link and lab.startswith("art.") and "idSottoArticolo1=10" in link:
+            n = lab[4:].strip()
+            if n not in attesi:
+                attesi.append(n)
+    assert nums == attesi and nums[:3] == ["1", "2", "3"]
+    assert groups[0]["partition"].startswith("DELLE PERSONE E DELLA FAMIGLIA")
+    assert all(re.fullmatch(r"\d+( [a-z]+)?", n) for n in nums)
+
+
+# ------------------------------------------------ /api/articolo in cache
+def _api(q, **kw):
+    return client.post("/api/articolo", json={"query": q, **kw}).json()
+
+
+def test_api_articolo_usa_la_cache_condivisa_con_le_pagine():
+    _setup()
+    client.get("/codice-civile/art-2043")              # la pagina riempie la cache
+    r = _api("art 2043 cc")
+    assert CHIAMATE == ["2043"]                         # nessuna seconda richiesta
+    a = r["article"]
+    assert a["ok"] and a["text"] == TESTO and a["estratto_il"]
+    assert r["page_url"] == r["url_condivisibile"] == "/codice-civile/art-2043"
+
+
+def test_api_articolo_url_condivisibile_solo_per_puro_riferimento():
+    _setup()
+    assert _api("art 2043 cc risarcimento")["url_condivisibile"] is None
+    r = _api("art 2043 cc al 6/3/2015")
+    assert r["url_condivisibile"] is None and r["article"]["vigenza"] == "2015-03-06"
+    assert CHIAMATE == ["2043"]                         # stessa voce di cache
+
+
+def test_api_articolo_non_trovato_e_normattiva_giu():
+    _setup(fetch=_nontrovato)
+    a = _api("art 9999 cc")["article"]
+    assert not a["ok"] and "non trovato" in a["error"]
+    _setup(fetch=_giu)
+    a = _api("art 2043 cc")["article"]
+    assert not a["ok"] and "Normattiva non risponde" in a["error"]
+
+
+def test_api_indice_con_link_alle_pagine():
+    _setup()
+    r = _api("codice civile")
+    assert r["mode"] == "index" and r["url_condivisibile"] == "/codice-civile"
+    voci = r["index"]["groups"][0]["articles"]
+    assert voci[1]["num"] == "2043 bis" and voci[1]["url"] == "/codice-civile/art-2043-bis"
+    assert voci[1]["q"] == "art 2043 bis codice civile"
+    # la query del chip deve riaprire lo STESSO articolo (bug: apriva il R.D. di approvazione)
+    r2 = _api(voci[1]["q"])
+    assert r2["page_url"] == "/codice-civile/art-2043-bis"
+
+
+# ------------------------------------------------ fase 2: rete interna
+def test_pagina_indice_atto():
+    _setup()
+    r = client.get("/codice-civile")
+    assert r.status_code == 200 and len(re.findall(r"<h1\b", r.text)) == 1
+    assert 'href="/codice-civile/art-2043-bis"' in r.text and 'id="p0"' in r.text
+    assert '<link rel="canonical" href="http://testserver/codice-civile"' in r.text
+    for alias in ("/cc", "/CODICE-CIVILE"):
+        x = client.get(alias, follow_redirects=False)
+        assert x.status_code == 301 and x.headers["location"] == "/codice-civile"
+    assert client.get("/pippo").status_code == 404
+    assert client.get("/robots.txt").text.startswith("User-agent")   # non intercettato
+
+
+def test_home_linka_gli_indici():
+    _setup()
+    h = client.get("/").text
+    for slug in catalogo.CATALOGO:
+        assert f'href="/{slug}"' in h
+
+
+def test_pagina_articolo_breadcrumb_prec_succ():
+    _setup()
+    client.get("/codice-civile/art-2043-bis")
+    _drena()                                            # indice arrivato
+    h = client.get("/codice-civile/art-2043-bis").text
+    assert 'rel="prev" href="/codice-civile/art-2043"' in h
+    assert 'rel="next" href="/codice-civile/art-2044"' in h
+    assert 'href="/codice-civile#p0" class="bc-part">LIBRO IV<' in h
+
+
+def test_rinvii_interni_prudenti():
+    atto = catalogo.CATALOGO["codice-civile"]
+    nums = {"2043", "2043-bis", "2044", "2059"}
+    t = ("Si applica l'art. 2059 e l'articolo 2044, primo comma, del presente codice; "
+         "non l'art. 7 della legge 241/1990, ne' la legge 24 novembre 1981, n. 689, art. 2044; "
+         "l'art. 9999 non esiste; l'art. 2043 e' questo; art. 2043-bis. <b>x</b>")
+    out = str(pagine.testo_con_rinvii(t, atto, "2043", nums))
+    links = re.findall(r'href="([^"]+)"', out)
+    assert links == ["/codice-civile/art-2059", "/codice-civile/art-2044",
+                     "/codice-civile/art-2043-bis"]
+    assert "&lt;b&gt;x&lt;/b&gt;" in out               # il testo resta escapato
+
+
+def test_rinvii_casi_reali_codice_penale():
+    """Testi REALI Normattiva (c.p. 157 e 416-bis) che davano link sbagliati."""
+    cp = catalogo.CATALOGO["codice-penale"]
+    nums = {"51", "69", "572", "7", "36", "61", "99", "407"}
+    t157 = ("si applicano le disposizioni dell'articolo 69 e il tempo; per i reati di cui "
+            "all' articolo 51, commi 3-bis e 3-quater, del codice di procedura penale e per "
+            "il reato di cui all'articolo 572 e per i reati")
+    assert re.findall(r'href="([^"]+)"', str(pagine.testo_con_rinvii(t157, cp, "157", nums))) \
+        == ["/codice-penale/art-69", "/codice-penale/art-572"]
+    # note di aggiornamento: articoli dell'atto MODIFICATIVO, mai collegati
+    t416 = ("Chiunque fa parte, ai sensi dell'articolo 61, numero 5)...\n-------------\n"
+            "AGGIORNAMENTO (12)\nLa L. 13 settembre 1982, n. 646 ha disposto (con l'art. 7, "
+            "comma 1) che le pene; art. 99 del codice penale")
+    assert re.findall(r'href="([^"]+)"', str(pagine.testo_con_rinvii(t416, cp, "416-bis", nums))) \
+        == ["/codice-penale/art-61"]
+    # c.c. 1418 (reale): la frase DOPO ("...stabiliti dalla legge") non annulla il rinvio
+    cc = catalogo.CATALOGO["codice-civile"]
+    t1418 = ("requisiti stabiliti dall'art. 1346. Il contratto e' altresi' nullo negli altri "
+             "casi stabiliti dalla legge.")
+    assert "/codice-civile/art-1346" in str(pagine.testo_con_rinvii(t1418, cc, "1418", {"1346"}))
+    # sigle: esterne no, la propria si'
+    assert "href" not in str(pagine.testo_con_rinvii("art. 5 l. 241/1990", cp, "1", {"5"}))
+    assert "href" not in str(pagine.testo_con_rinvii("art. 99 c.p.p.", cp, "1", nums))
+    assert "/codice-penale/art-99" in str(pagine.testo_con_rinvii("art. 99 c.p.", cp, "1", nums))
+    # "del codice penale" dentro il codice penale e' un rinvio interno legittimo
+    t = "le circostanze di cui all'art. 99, quarto comma, del codice penale"
+    assert "/codice-penale/art-99" in str(pagine.testo_con_rinvii(t, cp, "1", nums))
+
+
+def test_rubrica_su_riga_senza_parentesi():
+    t = "Art. 416-bis.\nAssociazioni di tipo mafioso anche straniere\nChiunque fa parte..."
+    assert pagine.rubrica("Art. 416-bis.", t) == "Associazioni di tipo mafioso anche straniere"
+    # Costituzione: nessuna rubrica ufficiale, mai inventarla
+    c = "Art. 21\nTutti hanno diritto di manifestare il proprio pensiero\nLa stampa..."
+    assert pagine.rubrica("Art. 21", c, riga=False) == ""
+    # un comma (punto finale / numero) non e' una rubrica
+    assert pagine.rubrica("Art. 1", "Art. 1\nL'Italia e' una Repubblica.\nLa sovranita'") == ""
+    assert pagine.rubrica("Art. 5", "Art. 5\n1. Il giudice decide\n2. Altro") == ""
+    # parti modificate tra (( )) (testi reali Normattiva, c.c. 2545-quinquiesdecies e 2409-noviesdecies)
+    assert pagine.rubrica("", "Art. 2545-quinquiesdecies.\n(( (Controllo giudiziario).))\n((I fatti...")\
+        == "Controllo giudiziario"
+    assert pagine.rubrica("", "Art. 2409-noviesdecies.\n((Revisione legale dei conti))\n((La revisione"
+                              " legale dei conti...))") == "Revisione legale dei conti"
+
+
+def test_q_di_puro_riferimento_reindirizza_alla_pagina():
+    _setup()
+    r = client.get("/?q=art 2043 cc", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/codice-civile/art-2043"
+    assert client.get("/?q=art 2043 cc&embed=1", follow_redirects=False).status_code == 200
+    r = client.get("/?q=licenziamento art 18 statuto lavoratori", follow_redirects=False)
+    assert r.status_code == 200 and 'content="noindex, follow"' in r.text
+
+
+def test_server_timing():
+    _setup()
+    assert client.get("/api/health").headers["server-timing"].startswith("app;dur=")
+
+
+def test_suffissi_latini_coerenti_ovunque():
+    """noviesdecies mancava da catalogo/lawref: art. 2409-noviesdecies c.c. fuori sitemap."""
+    import lawref
+    assert set(catalogo.LATINI) == set(normattiva.ORDINALI)
+    for suf in catalogo.LATINI:
+        assert catalogo.norm_articolo(f"12 {suf}") == f"12-{suf}"
+        assert lawref.parse(f"art 12 {suf} cc").articolo == f"12-{suf}", suf
+
 if __name__ == "__main__":
     falliti = 0
     orig = (normattiva.fetch_article, normattiva.fetch_index)

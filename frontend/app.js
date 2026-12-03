@@ -126,6 +126,14 @@ function syncUrl(q) {
 
 /* `iniziale` = risposta di /api/articolo gia' resa dal server (pagina articolo
    /codice-civile/art-2043): niente seconda richiesta a Normattiva, si parte dalla fase 2. */
+function fetchFonti(payload) {
+  return fetch("/api/fonti", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).then((r) => r.json());
+}
+
 async function runSearch(payload, iniziale) {
   if (iniziale) return mostraRisultati(payload, iniziale);
   document.querySelectorAll(".solo-pagina").forEach((el) => el.remove());
@@ -136,6 +144,10 @@ async function runSearch(payload, iniziale) {
   $("#results-ist").hidden = true;
   showStatus('<span class="spinner" aria-hidden="true"></span>Ricerca su Normattiva…');
   setBusy(true);
+  // Le fonti (ricerca web, la parte lenta) partono SUBITO, in parallelo con
+  // l'articolo: si mostrano comunque dopo l'articolo, ma non lo aspettano piu'.
+  const fontiP = fetchFonti(payload);
+  fontiP.catch(() => {});
   try {
     // FASE 1 — prima di tutto: l'articolo preciso della norma
     const resArt = await fetch("/api/articolo", {
@@ -154,7 +166,12 @@ async function runSearch(payload, iniziale) {
       renderArticle(art.article);
     }
     document.title = art.label ? `${art.label} — Norma Express` : BASE_TITLE;
-    await mostraRisultati(payload, art, true);
+    // Ricerca di puro riferimento ("art 2043 cc"): l'URL diventa quello della pagina
+    // dell'articolo, condivisibile e con il testo gia' nell'HTML. Non in embed.
+    if (art.url_condivisibile && !document.body.classList.contains("embed")) {
+      try { history.replaceState(null, "", art.url_condivisibile); } catch (_) {}
+    }
+    await mostraRisultati(payload, art, true, fontiP);
   } catch (err) {
     showStatus('<span class="error-box">Impossibile contattare il server. Riprova.</span>', true);
   } finally {
@@ -162,7 +179,7 @@ async function runSearch(payload, iniziale) {
   }
 }
 
-async function mostraRisultati(payload, art, scroll) {
+async function mostraRisultati(payload, art, scroll, fontiP) {
   try {
     if (!scroll && art.article) renderVigenza(art.article);   // pagina: il resto e' gia' nell'HTML
     currentLabel = art.label || "";
@@ -180,12 +197,7 @@ async function mostraRisultati(payload, art, scroll) {
     if (scroll) resultsEl.scrollIntoView({ behavior: "smooth", block: "start" });
 
     // FASE 2 — le fonti (interpretazione + giurisprudenza), elenco combinato
-    const resFonti = await fetch("/api/fonti", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const fonti = await resFonti.json();
+    const fonti = await (fontiP || fetchFonti(payload));
     const interp = (fonti.ok && fonti.interpretazioni) || [];
     const giuri = (fonti.ok && fonti.giurisprudenza) || [];
     const combined = dedupeByUrl([...interp, ...giuri]);
@@ -367,6 +379,15 @@ function renderArticle(a) {
     up.classList.add("hidden");
   }
 
+  // Certezza della fonte: da dove e QUANDO e' stato preso il testo.
+  const fonte = $("#art-fonte");
+  if (fonte) {
+    if (a.ok && a.estratto_il) {
+      fonte.textContent = `Testo tratto da Normattiva il ${a.estratto_il}. Fa fede la pubblicazione nella Gazzetta Ufficiale.`;
+      fonte.classList.remove("hidden");
+    } else fonte.classList.add("hidden");
+  }
+
   const link = $("#art-link");
   if (a.permalink) { link.href = a.permalink; link.classList.remove("hidden"); }
   else link.classList.add("hidden");
@@ -410,8 +431,11 @@ function renderIndex(idx) {
     `${idx.act_title || "Indice della legge"} · ${idx.total} articoli`;
 
   const groups = (idx.groups || []).map((g) => {
-    const chips = g.articles.map((a) =>
-      `<button type="button" class="voce" data-q="${esc(a.q)}">Art. ${esc(a.num)}</button>`
+    // Link veri quando l'atto ha pagine (seguibili, apribili in una nuova scheda);
+    // il clic normale resta nella ricerca, senza ricaricare la pagina.
+    const chips = g.articles.map((a) => a.url
+      ? `<a class="voce" href="${esc(a.url)}" data-q="${esc(a.q)}">Art. ${esc(a.num)}</a>`
+      : `<button type="button" class="voce" data-q="${esc(a.q)}">Art. ${esc(a.num)}</button>`
     ).join("");
     const head = g.partition
       ? `<p class="index-part">${esc(g.partition)}</p>` : "";
@@ -425,7 +449,9 @@ function renderIndex(idx) {
 
   // click su una voce -> apre quell'articolo
   $("#index-body").querySelectorAll(".voce").forEach((b) => {
-    b.addEventListener("click", () => {
+    b.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return;  // nuova scheda
+      ev.preventDefault();
       const q = b.dataset.q;
       $("#q").value = q;
       // torna alla modalità libera e cerca

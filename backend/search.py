@@ -20,17 +20,17 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, asdict
+from datetime import datetime, timezone
 from urllib.parse import unquote, urlparse, quote_plus
 
 import requests
 from concurrent.futures import ThreadPoolExecutor
 
+import rete
+
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-# (connessione, lettura). Prima era 20 s secchi PER MOTORE, in sequenza: da Railway,
-# dove i motori scrapati bloccano o lasciano appese le richieste, /api/fonti impiegava
-# 20 s per restituire ZERO risultati (misurato in produzione, 2026-12-03).
-TIMEOUT = (3.05, float(os.environ.get("SEARCH_READ_TIMEOUT", "7")))
+TIMEOUT = rete.TIMEOUT   # (connessione, lettura): prima 20 s secchi, per OGNI tentativo
 DDG = "https://html.duckduckgo.com/html/"
 STARTPAGE = "https://www.startpage.com/sp/search"
 BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
@@ -101,10 +101,90 @@ def _rank(hits: list, n: int, drop_docs: bool = True) -> list:
     return hits[:n]
 
 
+# ------------------------------------------- INTERRUTTORE per provider bloccati
+# Da IP datacenter (Railway) Startpage e DuckDuckGo rispondono spesso con errori
+# o pagine "challenge". Prima ogni ricerca ritentava SEMPRE entrambi, uno dopo
+# l'altro, ciascuno con 20 s di timeout: fino a 40 s per ottenere zero risultati.
+# Ora, dopo FALLIMENTI_MAX fallimenti consecutivi un provider viene saltato per
+# PAUSA_PROVIDER secondi. Conta solo il FALLIMENTO (errore di rete, blocco,
+# challenge), mai una ricerca legittimamente senza risultati.
+FALLIMENTI_MAX = 2
+PAUSA_PROVIDER = 90.0
+_stato_provider: dict = {}          # nome -> {"fail": n, "fino": timestamp}
+_stato_lock = threading.Lock()
+
+
+def _provider_ok(nome: str) -> None:
+    with _stato_lock:
+        _stato_provider.pop(nome, None)
+
+
+def _provider_ko(nome: str) -> None:
+    with _stato_lock:
+        st = _stato_provider.setdefault(nome, {"fail": 0, "fino": 0.0})
+        st["fail"] += 1
+        if st["fail"] >= FALLIMENTI_MAX:
+            st["fino"] = time.monotonic() + PAUSA_PROVIDER
+
+
+def _provider_in_pausa(nome: str) -> bool:
+    with _stato_lock:
+        st = _stato_provider.get(nome)
+        return bool(st and st["fino"] > time.monotonic())
+
+
+def reset_provider() -> None:
+    """Per i test: azzera lo stato dell'interruttore."""
+    with _stato_lock:
+        _stato_provider.clear()
+
+
+# --------------------------------------------- CACHE delle ricerche web (in RAM)
+# Stessa ricerca = stessa risposta, senza ricontattare il motore: e' anche la
+# difesa migliore contro i blocchi anti-bot, che scattano sul NUMERO di richieste.
+# Una ricerca andata a vuoto resta in cache solo pochi secondi, cosi' un blocco
+# momentaneo non diventa "nessun risultato" per ore.
+WEB_TTL = float(os.environ.get("WEB_CACHE_TTL", str(6 * 3600)))
+WEB_TTL_VUOTO = 45.0
+WEB_MAX = 512
+WEB_BUDGET = 12.0       # secondi: oltre, non si provano altri provider
+_web_cache: "OrderedDict" = OrderedDict()   # chiave -> (scadenza, risultati)
+_web_inflight: dict = {}
+_web_lock = threading.Lock()
+
+
+def cache_clear() -> None:
+    """Per i test: svuota cache ricerche e stato dell'interruttore."""
+    with _web_lock:
+        _web_cache.clear()
+    reset_provider()
+
+
+def _cache_get(chiave):
+    with _web_lock:
+        voce = _web_cache.get(chiave)
+        if voce is None:
+            return None
+        if voce[0] < time.monotonic():
+            _web_cache.pop(chiave, None)
+            return None
+        _web_cache.move_to_end(chiave)
+        return [dict(h) for h in voce[1]]
+
+
+def _cache_put(chiave, risultati: list) -> None:
+    ttl = WEB_TTL if risultati else WEB_TTL_VUOTO
+    with _web_lock:
+        _web_cache[chiave] = (time.monotonic() + ttl, [dict(h) for h in risultati])
+        _web_cache.move_to_end(chiave)
+        while len(_web_cache) > WEB_MAX:
+            _web_cache.popitem(last=False)
+
+
 # ---------------------------------------------------------------- Brave API
 def _brave(query: str, n: int, dedupe: str = "domain") -> list:
     try:
-        r = requests.get(
+        r = rete.get(
             BRAVE_ENDPOINT,
             headers={"X-Subscription-Token": BRAVE_KEY, "Accept": "application/json"},
             params={"q": query, "count": max(n * 2, 10), "country": "it",
@@ -113,8 +193,10 @@ def _brave(query: str, n: int, dedupe: str = "domain") -> list:
         )
         r.raise_for_status()
         data = r.json()
-    except (requests.RequestException, ValueError) as e:
-        raise Bloccato(str(e)) from e
+    except (requests.RequestException, ValueError):
+        _provider_ko("brave")
+        return []
+    _provider_ok("brave")
 
     hits, seen = [], set()
     for item in (data.get("web", {}) or {}).get("results", []):
@@ -144,15 +226,16 @@ def _unwrap(url: str) -> str:
 
 def _ddg(query: str, n: int, dedupe: str = "domain") -> list:
     try:
-        r = requests.post(DDG, data={"q": query}, headers={"User-Agent": UA}, timeout=TIMEOUT)
+        r = rete.post(DDG, data={"q": query}, headers={"User-Agent": UA}, timeout=TIMEOUT)
         r.raise_for_status()
-    except requests.RequestException as e:
-        raise Bloccato(str(e)) from e
-    # 202 = pagina di challenge anti-bot (tipica da IP datacenter)
-    if r.status_code == 202 or "anomaly" in r.text[:5000].lower():
-        raise Bloccato(f"duckduckgo challenge (HTTP {r.status_code})")
-    if "result__a" not in r.text:
+    except requests.RequestException:
+        _provider_ko("ddg")
         return []
+    # pagina di challenge/anomaly: nessun risultato utile
+    if "result__a" not in r.text:
+        _provider_ko("ddg")
+        return []
+    _provider_ok("ddg")
 
     hits, seen = [], set()
     for b in re.split(r'class="result[ _]', r.text)[1:]:
@@ -180,17 +263,22 @@ def _ddg(query: str, n: int, dedupe: str = "domain") -> list:
 def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain") -> list:
     """Risultati Google via Startpage: nessuna API key, nessuna registrazione."""
     try:
-        r = requests.get(
+        r = rete.get(
             STARTPAGE, params={"query": query, "cat": "web"},
             headers={"User-Agent": UA, "Accept-Language": "it-IT,it;q=0.9",
                      "Accept": "text/html,application/xhtml+xml"},
             timeout=TIMEOUT,
         )
         r.raise_for_status()
-    except requests.RequestException as e:
-        raise Bloccato(str(e)) from e
-    if "captcha" in r.text[:20000].lower() and "result-title" not in r.text:
-        raise Bloccato("startpage captcha")
+    except requests.RequestException:
+        _provider_ko("startpage")
+        return []
+
+    # 200 ma con una pagina di verifica anti-bot al posto dei risultati = blocco
+    if "result-title" not in r.text and re.search(r"captcha|unusual traffic", r.text, re.I):
+        _provider_ko("startpage")
+        return []
+    _provider_ok("startpage")
 
     clean = re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", r.text)
     snips = [_strip(s) for s in re.findall(
@@ -215,83 +303,6 @@ def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain
 
 
 # --------------------------------------------------------------------- public
-class Bloccato(Exception):
-    """Il motore non ha risposto (timeout, errore HTTP, challenge anti-bot).
-
-    Diverso da "nessun risultato": quello e' una risposta valida e non penalizza."""
-
-
-class _Interruttore:
-    """Circuit breaker per motore.
-
-    Dopo SOGLIA fallimenti consecutivi il motore si salta per un periodo che
-    raddoppia a ogni ricaduta (da PAUSA a PAUSA_MAX). Cosi' un motore che blocca
-    l'IP costa un timeout UNA volta, non a ogni ricerca di ogni utente.
-    """
-    SOGLIA, PAUSA, PAUSA_MAX = 2, 300.0, 3600.0
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.stato: dict[str, dict] = {}
-
-    def aperto(self, nome: str) -> bool:
-        with self.lock:
-            st = self.stato.get(nome)
-            return bool(st and st["fino"] > time.time())
-
-    def esito(self, nome: str, ok: bool, motivo: str = ""):
-        with self.lock:
-            st = self.stato.setdefault(nome, {"fallimenti": 0, "fino": 0.0, "pausa": 0.0,
-                                              "motivo": ""})
-            if ok:
-                st.update(fallimenti=0, fino=0.0, pausa=0.0, motivo="")
-                return
-            st["fallimenti"] += 1
-            st["motivo"] = motivo[:160]
-            if st["fallimenti"] >= self.SOGLIA:
-                st["pausa"] = min(self.PAUSA_MAX, (st["pausa"] * 2) or self.PAUSA)
-                st["fino"] = time.time() + st["pausa"]
-
-    def riepilogo(self) -> dict:
-        now = time.time()
-        with self.lock:
-            return {k: {"fallimenti": v["fallimenti"], "motivo": v["motivo"],
-                        "escluso_per_s": max(0, round(v["fino"] - now))}
-                    for k, v in self.stato.items()}
-
-
-interruttore = _Interruttore()
-
-
-class _CacheRisultati:
-    """Risultati NON vuoti, in memoria, per CACHE_TTL. Stessa ricerca = stessa risposta
-    immediata (anche tra /api/fonti e /api/domanda). I vuoti non si salvano: possono
-    dipendere da un blocco temporaneo."""
-    TTL, MAX = float(os.environ.get("SEARCH_CACHE_TTL", str(6 * 3600))), 1000
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.d: "OrderedDict[tuple, tuple[float, list]]" = OrderedDict()
-
-    def get(self, key):
-        with self.lock:
-            v = self.d.get(key)
-            if not v or v[0] < time.time():
-                return None
-            self.d.move_to_end(key)
-            return v[1]
-
-    def put(self, key, value):
-        with self.lock:
-            self.d[key] = (time.time() + self.TTL, value)
-            self.d.move_to_end(key)
-            while len(self.d) > self.MAX:
-                self.d.popitem(last=False)
-
-
-cache_risultati = _CacheRisultati()
-
-
 def _engines():
     """Provider in ordine di preferenza. Brave solo se c'e' la key (opzionale)."""
     chain = []
@@ -301,40 +312,74 @@ def _engines():
     return chain
 
 
-def _prova(engine, *args, **kw) -> list:
-    """Un motore attraverso l'interruttore: [] se escluso o bloccato."""
-    nome = engine.__name__.lstrip("_")
-    if interruttore.aperto(nome):
-        return []
-    try:
-        hits = engine(*args, **kw)
-    except Bloccato as e:
-        interruttore.esito(nome, False, str(e))
-        return []
-    except Exception:
-        return []
-    interruttore.esito(nome, True)
-    return hits
+_NOMI_PROVIDER = {"_brave": "brave", "_startpage": "startpage", "_ddg": "ddg"}
+
+
+def _nome_provider(engine) -> str:
+    return _NOMI_PROVIDER.get(getattr(engine, "__name__", ""), "")
+
+
+def _web_search_diretto(query: str, n: int, dedupe: str, engines: list) -> list:
+    """Prova i provider in ordine, saltando quelli in pausa, entro WEB_BUDGET secondi.
+
+    Ogni risultato porta `consultato_il` (UTC): QUANDO la ricerca e' stata fatta
+    davvero, anche se poi viene servita dalla cache. Una fonte terza va sempre
+    letta insieme alla data in cui e' stata consultata.
+    """
+    t0 = time.monotonic()
+    # se TUTTI i provider sono in pausa si prova comunque: meglio un tentativo che il vuoto
+    candidati = [e for e in engines if not _provider_in_pausa(_nome_provider(e))] or engines
+    consultato = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for engine in candidati:
+        if time.monotonic() - t0 > WEB_BUDGET:
+            break
+        try:
+            hits = engine(query, n, dedupe=dedupe)
+        except Exception:
+            hits = []
+        if hits:
+            out = [asdict(h) for h in hits]
+            for h in out:
+                h["consultato_il"] = consultato
+            return out
+    return []
 
 
 def web_search(query: str, n: int = 6, dedupe: str = "domain") -> list:
-    """Prova i provider in sequenza finche' uno restituisce risultati.
+    """Cerca sul web con la catena di provider, con cache e single-flight.
 
     `dedupe="url"` serve alle ricerche ristrette a un singolo dominio
     (operatore `site:`): deduplicando per dominio tornerebbe UN solo risultato.
-    I motori esclusi dall'interruttore si saltano senza attendere.
+
+    Single-flight: se due richieste identiche arrivano insieme, il motore viene
+    interrogato UNA volta e la seconda aspetta il risultato della prima.
     """
-    key = (query, n, dedupe)
-    hit = cache_risultati.get(key)
+    engines = _engines()
+    chiave = (query, n, dedupe, tuple(id(e) for e in engines))
+    hit = _cache_get(chiave)
     if hit is not None:
-        return [dict(h) for h in hit]
-    for engine in _engines():
-        hits = _prova(engine, query, n, dedupe=dedupe)
-        if hits:
-            out = [asdict(h) for h in hits]
-            cache_risultati.put(key, out)
-            return [dict(h) for h in out]
-    return []
+        return hit
+
+    with _web_lock:
+        ev = _web_inflight.get(chiave)
+        owner = ev is None
+        if owner:
+            ev = _web_inflight[chiave] = threading.Event()
+    if not owner:
+        ev.wait(WEB_BUDGET + 5)
+        hit = _cache_get(chiave)
+        if hit is not None:
+            return hit
+
+    try:
+        risultati = _web_search_diretto(query, n, dedupe, engines)
+        _cache_put(chiave, risultati)
+        return [dict(h) for h in risultati]
+    finally:
+        if owner:
+            with _web_lock:
+                _web_inflight.pop(chiave, None)
+            ev.set()
 
 
 def interpretazione(label: str, extra: str = "") -> list:
@@ -564,7 +609,15 @@ def motivi_genesi(label: str, extra: str = "", versioni: int = 0,
 def _institutional(query: str, prefer: list, n: int = 8) -> list:
     """Ricerca web (keyless) ri-ordinata dando priorita' ai domini del contesto.
     Tiene i PDF: per le fonti istituzionali sono i documenti ufficiali."""
-    hits = _prova(_startpage, query, 14, drop_docs=False) or _prova(_ddg, query, 14)
+    chiave = ("ist", query, tuple(prefer), n)
+    gia = _cache_get(chiave)
+    if gia is not None:
+        return gia
+
+    consultato = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    hits = [] if _provider_in_pausa("startpage") else _startpage(query, 14, drop_docs=False)
+    if not hits:
+        hits = [] if _provider_in_pausa("ddg") else _ddg(query, 14)
 
     def pref_score(h):
         for i, d in enumerate(prefer):
@@ -573,7 +626,9 @@ def _institutional(query: str, prefer: list, n: int = 8) -> list:
         return -1  # domini non prioritari in coda ma non esclusi
 
     hits.sort(key=pref_score, reverse=True)
-    return [asdict(h) for h in hits[:n]]
+    out = [dict(asdict(h), consultato_il=consultato) for h in hits[:n]]
+    _cache_put(chiave, out)
+    return out
 
 
 def gazzetta_ufficiale(query: str) -> dict:
@@ -606,8 +661,15 @@ def regionale(query: str) -> dict:
 
 def normattiva_url(query: str) -> str:
     """Trova il permalink Normattiva della legge che corrisponde alla parola chiave."""
-    for h in _prova(_startpage, f"{query} normattiva", 10):
+    chiave = ("nurl", query)
+    gia = _cache_get(chiave)
+    if gia:
+        return gia[0]["url"]
+    if _provider_in_pausa("startpage"):
+        return ""
+    for h in _startpage(f"{query} normattiva", 10):
         if "normattiva.it" in h.url and ("uri-res" in h.url or "N2Ls" in h.url):
+            _cache_put(chiave, [{"url": h.url}])
             return h.url
     return ""
 

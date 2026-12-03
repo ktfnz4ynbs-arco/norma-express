@@ -18,7 +18,7 @@ jobs:
           cache: pip
 
       - name: Installa le dipendenze
-        run: pip install -r requirements.txt httpx
+        run: pip install -r requirements.txt httpx pytest
 
       # Prende gli errori di sintassi/import che romperebbero il deploy
       # senza farsi vedere dai test.
@@ -26,5 +26,7 @@ jobs:
         run: python -c "import app; print(len(app.app.routes), 'route')"
         working-directory: backend
 
+      # pytest raccoglie TUTTI i file di test, compreso test_velocita.py (usa la
+      # fixture monkeypatch e non ha un avvio da script: prima non girava in CI).
       - name: Test (senza rete)
-        run: python backend/test_banche.py && python backend/test_pagine.py
+        run: python -m pytest backend -q

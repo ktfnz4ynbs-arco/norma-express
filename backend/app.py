@@ -11,10 +11,11 @@ Endpoint:
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -25,14 +26,24 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import cache
+import catalogo
 import enrich
 import lawref
 import pagine
 import search
-from normattiva import fetch_article, resolve_law
+from normattiva import fetch_article, fetch_index, resolve_law
+
+# Quanto puo' essere vecchia una copia del testo di legge servita da una RICERCA.
+# Le pagine SEO tollerano 7 giorni (+ aggiornamento in background fino a 180):
+# per una ricerca giuridica e' troppo. Qui oltre questa soglia il testo viene
+# SEMPRE ricontrollato su Normattiva prima di essere mostrato; la copia vecchia
+# resta solo come ultima risorsa se Normattiva non risponde, ed e' dichiarata tale.
+# ARTICOLO_FRESCO_ORE=0 => sempre in diretta (nessuna copia).
+log = logging.getLogger("norma-express")
+FRESCO_RICERCA = float(os.environ.get("ARTICOLO_FRESCO_ORE", "24")) * 3600
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
-log = logging.getLogger("norma-express")
 
 app = FastAPI(title="Norma Express", version="1.0")
 app.add_middleware(
@@ -75,10 +86,7 @@ class DomandaReq(BaseModel):
 
 @app.get("/api/health")
 def health():
-    # "motori": stato dell'interruttore per motore di ricerca (diagnosi dei blocchi
-    # da IP datacenter). Nessun dato personale.
-    return {"status": "ok", "service": "norma-express",
-            "ricerca": search.provider_status(), "motori": search.interruttore.riepilogo()}
+    return {"status": "ok", "service": "norma-express"}
 
 
 @app.post("/api/ricerca")
@@ -139,6 +147,112 @@ def _resolve_ref(q: Query):
     return ref, label
 
 
+def _index_payload(idx):
+    return {"ok": idx.ok, "act_title": idx.act_title, "label": idx.label,
+            "permalink": idx.permalink, "groups": idx.groups, "total": idx.total,
+            "error": idx.error}
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _article_dict(a) -> dict:
+    return {
+        "ok": a.ok, "query_label": a.query_label, "act_title": a.act_title,
+        "article_heading": a.article_heading, "text": a.text,
+        "in_force_from": a.in_force_from, "permalink": a.permalink,
+        "updates": a.updates, "error": a.error,
+        "abrogato": a.abrogato, "versions": a.versions, "vigenza": a.vigenza,
+    }
+
+
+def _articolo_payload(ref) -> dict:
+    """Testo ufficiale dell'articolo da Normattiva, con cache e PROVENIENZA dichiarata.
+
+    Condivide la cache con le pagine /{atto}/art-{n} (stessa chiave): un articolo gia'
+    visto da una ricerca o da un crawler non costa piu' le 2 richieste a Normattiva.
+    Il testo e' sempre quello estratto da Normattiva, mai rielaborato; la risposta dice
+    DA DOVE viene (`provenienza.fonte`) e QUANDO e' stato verificato (`verificato_il`).
+    """
+    slug = catalogo.slug_di(ref)
+    art = catalogo.norm_articolo(ref.articolo or "")
+    atto = catalogo.atto_da_slug(slug) if slug else None
+    if atto and art:
+        hit = cache.store().get(
+            f"art:{slug}:{art}", f"art:{slug}", art,
+            pagine._fetch_articolo(atto.ref_articolo(art)),
+            fresh=FRESCO_RICERCA, stale_max=0, utente=True)
+        if hit["status"] == cache.OK:
+            d = {k: v for k, v in hit["data"].items() if k != "network_error"}
+            d["query_label"] = ref.label            # l'etichetta e' quella della ricerca
+            d["vigenza"] = ref.vigenza or ""
+            d["provenienza"] = {"fonte": "Normattiva", "url": d.get("permalink", ""),
+                                "verificato_il": _iso(hit["fetched_at"]),
+                                # True = Normattiva non rispondeva: copia piu' vecchia della soglia
+                                "copia_non_aggiornata": bool(hit["stale"])}
+            return d
+        if hit["status"] == cache.UNAVAILABLE:
+            return {"ok": False, "query_label": ref.label, "act_title": "",
+                    "article_heading": "", "text": "", "in_force_from": "",
+                    "permalink": ref.permalink() or "", "updates": [],
+                    "error": "Normattiva non risponde in questo momento e non ho una copia "
+                             "verificata di questo articolo. Riprova tra poco o aprilo "
+                             "direttamente su Normattiva.",
+                    "abrogato": False, "versions": 0, "vigenza": ref.vigenza or ""}
+        # NOTFOUND: si rifa' il recupero per restituire il messaggio d'errore preciso
+    return _article_dict(fetch_article(ref))
+
+
+def _indice_payload(law):
+    """Indice della legge (Titoli/Capi + numeri di articolo), in cache. None se non estraibile."""
+    permalink = law.permalink()
+    if not permalink:
+        return None
+
+    def f():
+        idx = fetch_index(law)
+        if idx.ok:
+            return cache.OK, _index_payload(idx)
+        return (cache.UNAVAILABLE if idx.network_error else cache.NOTFOUND), None
+
+    hit = cache.store().get(f"api-idx:{permalink}", "api-idx", permalink, f,
+                            fresh=FRESCO_RICERCA, stale_max=0, utente=True)
+    if hit["status"] != cache.OK:
+        return None
+    return dict(hit["data"], verificato_il=_iso(hit["fetched_at"]))
+
+
+def _pagina_articolo(ref) -> Optional[str]:
+    """/codice-civile/art-2043 per un riferimento che ha una pagina server-rendered."""
+    slug, art = catalogo.slug_di(ref), catalogo.norm_articolo(ref.articolo or "")
+    if slug and art and catalogo.atto_da_slug(slug):
+        return catalogo.path_articolo(slug, art)
+    return None
+
+
+def _collega_indice(idx: dict, law) -> dict:
+    """Voci dell'indice con il link vero alla pagina dell'articolo e, per gli atti del
+    registro, la query giusta.
+
+    TRAPPOLA: la query costruita da `_parse_index` per i codici e' "art 3 regio decreto
+    1398/1930", che perde l'allegato e apre l'art. 3 del DECRETO di approvazione, non del
+    codice. Per gli atti del registro si usa `atto.query()` ("art 3 codice penale")."""
+    slug = catalogo.slug_di(replace(law, articolo=None, vigenza=None))
+    atto = catalogo.atto_da_slug(slug) if slug else None
+    if not atto:
+        return idx
+    groups = []
+    for g in idx.get("groups", []):
+        voci = []
+        for a in g.get("articles", []):
+            n = catalogo.norm_articolo(a.get("num", ""))
+            voci.append(dict(a, q=atto.query(a["num"]) if n else a.get("q"),
+                             url=catalogo.path_articolo(slug, n) if n else None))
+        groups.append(dict(g, articles=voci))
+    return dict(idx, groups=groups, page_url=f"/{slug}")
+
+
 def _condivisibile(q: Query, page_url, ref) -> Optional[str]:
     """URL da mettere nella barra del browser al posto di ?q=. Solo se la ricerca e'
     un puro riferimento (o dal form strutturato) e senza data storica: altrimenti
@@ -155,23 +269,22 @@ def articolo(q: Query):
     if not label:
         return {"ok": False, "error": "Inserisci un articolo di legge o una richiesta."}
 
-    # 1) Riferimento con articolo -> il testo dell'articolo (cache condivisa con
-    #    le pagine: stesso testo Normattiva, con data di estrazione e permalink)
+    # 1) Riferimento con articolo -> il testo dell'articolo
     if ref and ref.articolo:
-        article = pagine.articolo_api(ref)
+        article = _articolo_payload(ref)
+        page_url = _pagina_articolo(ref) if article.get("ok") else None
         return {"ok": True, "mode": "article", "label": label,
-                "reference_found": True, "article": article,
-                "page_url": article.get("page_url"),
-                "url_condivisibile": _condivisibile(q, article.get("page_url"), ref)}
+                "reference_found": True, "article": article, "page_url": page_url,
+                "url_condivisibile": _condivisibile(q, page_url, ref)}
 
     # 2) Legge senza articolo, o parola chiave -> INDICE / voci della legge
     law = ref or resolve_law(q.query or label)
     if law:
-        idx = pagine.indice_api(law)
+        idx = _indice_payload(law)
         if idx:
+            idx = _collega_indice(idx, law)
             return {"ok": True, "mode": "index", "label": idx["label"],
-                    "reference_found": True, "index": idx,
-                    "page_url": idx.get("page_url"),
+                    "reference_found": True, "index": idx, "page_url": idx.get("page_url"),
                     "url_condivisibile": _condivisibile(q, idx.get("page_url"), law)}
 
     # 3) Nessuna legge individuata -> solo ricerca web (interpretazione/giurisprudenza)

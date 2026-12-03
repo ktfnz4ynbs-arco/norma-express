@@ -118,29 +118,28 @@ Progetto completo: `docs/design-pagine-articolo.md`. URL `/{atto}/art-{n}` (es.
   richiamare `/api/articolo`. Hero compatto (`body.pagina-articolo`).
 - Nell'HTML indicizzato SOLO il testo normativo (art. 5 L. 633/1941). Interpretazione e
   giurisprudenza restano caricate dal browser (estratti di terzi, duplicati, ricerca live).
-- Test: `backend/test_pagine.py` (38, senza rete; serve `httpx` per TestClient).
+- Test: `backend/test_pagine.py` (senza rete; serve `httpx` per TestClient).
 
 ## Velocita' + fase 2 "rete interna" (2026-12-03)
 Misure in produzione PRIMA: `/api/fonti` 20 s con **zero** risultati (motori scrapati
 bloccati da Railway, 20 s di timeout per motore, in sequenza); `/api/articolo` 1,4-5 s
 a ogni ricerca (Normattiva senza cache).
-- `search.py`: timeout `(3.05, SEARCH_READ_TIMEOUT=7)`; **interruttore** per motore
-  (`Bloccato` = timeout/HTTP/challenge; 2 fallimenti -> motore saltato 5 min, raddoppia
-  fino a 1 h; "zero risultati" NON e' un blocco); **cache risultati** non vuoti in
-  memoria (`SEARCH_CACHE_TTL`, 6 h). Stato motori in `/api/health` -> `motori`.
-- `/api/articolo` e l'indice passano dalla **cache SQLite delle pagine** (`pagine.articolo_api`,
-  `pagine.indice_api`; `limita=False`: le persone non fanno la coda dietro al crawler).
-  Risposta con `estratto_il` (data di estrazione Normattiva, mostrata in pagina = certezza
-  della fonte), `page_url` e `url_condivisibile` (solo per ricerche di puro riferimento:
-  `pagine.solo_riferimento`). Frontend: `/api/fonti` parte in PARALLELO con l'articolo.
-- `Server-Timing` su ogni risposta; log `lento:` oltre 3 s.
+- La parte VELOCITA' e' della PR #7 (altra sessione, unita prima): `rete.py` (client
+  condiviso, timeout 3/8 s), interruttore + cache + budget in `search.py`,
+  `/api/articolo` in cache con freschezza 24 h e `provenienza.verificato_il`, fonti in
+  parallelo nel frontend. Test in `test_velocita.py`. Questa PR aggiunge solo
+  `Server-Timing` (+ log `lento:` oltre 3 s), `page_url` e `url_condivisibile` (solo per
+  ricerche di puro riferimento: `pagine.solo_riferimento`) e i link nell'indice.
+- ⚠️ **Test:** `app.py` importa `fetch_article`/`fetch_index` PER NOME. Nei test vanno
+  sostituiti anche `app.fetch_*`, altrimenti si interroga Normattiva vera (successo: test
+  lenti e risultati reali al posto dei finti).
 - ⚠️ **Bug trovato (era in produzione): indice dei codici.** `_parse_index` scartava le
   etichette "art. N" e non filtrava l'allegato -> l'indice del c.c. erano i 2 articoli del
   R.D. di approvazione (sitemap c.c. 4 URL, c.p. 6, c.p.c. 3). Ora filtra
   `flagTipoArticolo=allegato` (fixture reale `fixtures/cc_indice.html`). `VERSIONE_DATI=3`.
 - ⚠️ **Trappola: query dei chip dell'indice.** Per i codici va `atto.query(n)`
   ("art 3 codice penale"); `ref.short()` ("regio decreto 1398/1930") perde l'allegato e
-  apre l'art. 3 del DECRETO. Test di andata e ritorno.
+  apre l'art. 3 del DECRETO. Corretto in `app._collega_indice`. Test di andata e ritorno.
 - Suffissi latini: `catalogo.LATINI` == `normattiva.ORDINALI` (test). Normattiva usa anche
   `noviesdecies`, `quindecies`, `sexdecies` (c.c. 2409-noviesdecies, 2545-quindecies).
 - Fase 2: pagina indice `/{atto}` (registrata PER ULTIMA in app.py), sezione "Codici e

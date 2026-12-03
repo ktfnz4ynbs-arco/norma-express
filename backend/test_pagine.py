@@ -72,6 +72,9 @@ def _setup(fetch=_ok, index=_indice):
     cache.reset(Path(tempfile.mkdtemp(prefix="ne-cache-")) / "c.sqlite", interval=0.0)
     normattiva.fetch_article = fetch
     normattiva.fetch_index = index
+    # app.py li importa per nome: senza questo i test interrogherebbero Normattiva VERA
+    app_mod.fetch_article = fetch
+    app_mod.fetch_index = index
     CHIAMATE.clear()
 
 
@@ -363,7 +366,7 @@ def test_api_articolo_usa_la_cache_condivisa_con_le_pagine():
     r = _api("art 2043 cc")
     assert CHIAMATE == ["2043"]                         # nessuna seconda richiesta
     a = r["article"]
-    assert a["ok"] and a["text"] == TESTO and a["estratto_il"]
+    assert a["ok"] and a["text"] == TESTO and a["provenienza"]["verificato_il"]
     assert r["page_url"] == r["url_condivisibile"] == "/codice-civile/art-2043"
 
 
@@ -377,8 +380,8 @@ def test_api_articolo_url_condivisibile_solo_per_puro_riferimento():
 
 def test_api_articolo_non_trovato_e_normattiva_giu():
     _setup(fetch=_nontrovato)
-    a = _api("art 9999 cc")["article"]
-    assert not a["ok"] and "non trovato" in a["error"]
+    r = _api("art 9999 cc")
+    assert not r["article"]["ok"] and r["page_url"] is None and r["url_condivisibile"] is None
     _setup(fetch=_giu)
     a = _api("art 2043 cc")["article"]
     assert not a["ok"] and "Normattiva non risponde" in a["error"]
@@ -521,5 +524,6 @@ if __name__ == "__main__":
             print("  FAIL " + nome + "  " + repr(e))
         finally:
             normattiva.fetch_article, normattiva.fetch_index = orig
+            app_mod.fetch_article, app_mod.fetch_index = orig
     print(("TUTTI I TEST PASSATI" if not falliti else "%d TEST FALLITI" % falliti))
     sys.exit(1 if falliti else 0)

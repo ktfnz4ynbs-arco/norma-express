@@ -32,11 +32,9 @@ def _finto_provider(mappa):
     return engine
 
 
-def _usa(monkeypatch_like, *engines):
-    search._engines = lambda: list(engines)
-    # stato pulito: cache dei risultati e interruttore non devono passare da un test all'altro
-    search.cache_risultati = search._CacheRisultati()
-    search.interruttore = search._Interruttore()
+def _usa(monkeypatch_like, engine):
+    search.cache_clear()      # la cache delle ricerche non deve passare da un test all'altro
+    search._engines = lambda: [engine]
 
 
 def test_dedupe_url_non_collassa_lo_stesso_dominio():
@@ -178,54 +176,6 @@ def test_motivi_senza_duplicati():
                              versioni=2, anno_corrente=2026)
     assert len(m) == len(set(m))
 
-
-
-# ------------------------------------------- velocita': interruttore e cache
-def test_motore_bloccato_viene_saltato_dopo_due_fallimenti():
-    """Da Railway i motori scrapati vanno in timeout: /api/fonti costava 20 s per
-    zero risultati. Dopo 2 fallimenti il motore si salta senza attenderlo."""
-    chiamate = {"lento": 0}
-
-    def lento(query, n, dedupe="domain"):
-        chiamate["lento"] += 1
-        raise search.Bloccato("timeout")
-    buono = _finto_provider({"x": ["https://brocardi.it/a"]})
-    _usa(None, lento, buono)
-    for i in range(4):
-        assert search.web_search(f"x {i}", 3)[0]["url"] == "https://brocardi.it/a"
-    assert chiamate["lento"] == 2
-    st = search.interruttore.riepilogo()["lento"]
-    assert st["escluso_per_s"] > 0 and st["motivo"] == "timeout"
-
-
-def test_nessun_risultato_non_e_un_blocco():
-    """Una ricerca senza risultati e' una risposta valida: non esclude il motore."""
-    chiamate = {"n": 0}
-
-    def vuoto(query, n, dedupe="domain"):
-        chiamate["n"] += 1
-        return []
-    _usa(None, vuoto)
-    for i in range(4):
-        assert search.web_search(f"q {i}", 3) == []
-    assert chiamate["n"] == 4
-    assert search.interruttore.riepilogo().get("vuoto", {}).get("escluso_per_s", 0) == 0
-
-
-def test_cache_risultati_solo_non_vuoti():
-    chiamate = {"n": 0}
-
-    def conta(query, n, dedupe="domain"):
-        chiamate["n"] += 1
-        return [_hit("https://brocardi.it/a")] if "pieno" in query else []
-    _usa(None, conta)
-    a = search.web_search("pieno", 3)
-    a[0]["url"] = "manomesso"                       # la copia restituita non tocca la cache
-    assert search.web_search("pieno", 3)[0]["url"] == "https://brocardi.it/a"
-    assert chiamate["n"] == 1
-    search.web_search("vuoto", 3)
-    search.web_search("vuoto", 3)
-    assert chiamate["n"] == 3                       # i vuoti si ritentano
 
 if __name__ == "__main__":
     falliti = 0

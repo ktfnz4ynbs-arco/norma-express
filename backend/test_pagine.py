@@ -63,6 +63,11 @@ def _indice(ref):
                                                 {"num": "2044"}, {"num": "2043"}]}])
 
 
+def _drena():
+    """Attende gli aggiornamenti in background (executor a 1 thread, FIFO)."""
+    cache.store()._bg.submit(lambda: None).result(timeout=10)
+
+
 def _setup(fetch=_ok, index=_indice):
     cache.reset(Path(tempfile.mkdtemp(prefix="ne-cache-")) / "c.sqlite", interval=0.0)
     normattiva.fetch_article = fetch
@@ -123,9 +128,12 @@ def test_un_solo_h1_e_jsonld_valido():
     html = client.get("/codice-civile/art-2043").text
     assert len(re.findall(r"<h1\b", html)) == 1
     m = re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
-    ld = json.loads(m.group(1))
-    assert ld["@type"] == "Legislation"
+    graph = json.loads(m.group(1))["@graph"]
+    ld = next(x for x in graph if x["@type"] == "Legislation")
     assert ld["legislationLegalForce"].endswith("InForce")
+    bc = next(x for x in graph if x["@type"] == "BreadcrumbList")
+    assert [i["name"] for i in bc["itemListElement"]] == ["Norma Express", "Codice civile",
+                                                          "Art. 2043"]
     ini = json.loads(re.search(r'id="articolo-iniziale">(.*?)</script>', html, re.S).group(1))
     assert ini["payload"]["query"] == "art 2043 codice civile"
     assert ini["art"]["article"]["text"] == TESTO
@@ -212,6 +220,8 @@ def test_lastmod_cambia_solo_se_cambia_il_testo():
 
 def test_etag_304():
     _setup()
+    client.get("/codice-civile/art-2043")
+    _drena()                                      # l'indice arriva in background
     r = client.get("/codice-civile/art-2043")
     r2 = client.get("/codice-civile/art-2043", headers={"If-None-Match": r.headers["etag"]})
     assert r2.status_code == 304
@@ -246,7 +256,8 @@ def test_sitemap_index_e_per_atto():
     client.get("/codice-civile/art-2044")         # questo e' in cache -> ha lastmod
     sm = client.get("/sitemaps/codice-civile.xml").text
     locs = re.findall(r"<loc>(.*?)</loc>", sm)
-    assert locs == ["http://testserver/codice-civile/art-2043",
+    assert locs == ["http://testserver/codice-civile",
+                    "http://testserver/codice-civile/art-2043",
                     "http://testserver/codice-civile/art-2043-bis",
                     "http://testserver/codice-civile/art-2044"]
     assert sm.count("<lastmod>") == 1
@@ -264,7 +275,7 @@ def test_home_invariata_e_rotte_esistenti():
     h = client.get("/")
     assert h.status_code == 200 and 'content="index, follow"' in h.text
     assert 'id="articolo-iniziale"' not in h.text and "<h1 class=\"brand-title\">" in h.text
-    assert 'content="noindex, follow"' in client.get("/?q=art 2043 cc").text
+    assert 'content="noindex, follow"' in client.get("/?q=licenziamento").text
     assert client.get("/assets/style.css").status_code == 200
     assert "Sitemap:" in client.get("/robots.txt").text
     assert client.get("/api/health").json()["status"] == "ok"

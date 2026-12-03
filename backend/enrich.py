@@ -29,7 +29,7 @@ def _domain(url: str) -> str:
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-TIMEOUT = 10
+TIMEOUT = (3.05, 6)          # (connessione, lettura): una fonte lenta non blocca le altre
 MAX_SUMMARY = 420
 STOPWORDS = {"della", "delle", "degli", "dello", "nella", "nelle", "sulla", "sulle",
              "con", "per", "che", "una", "uno", "gli", "dei", "del", "alla", "alle",

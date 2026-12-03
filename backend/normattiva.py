@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import unquote
 
+import html as _html
+
 import requests
 from bs4 import BeautifulSoup
 
@@ -34,7 +36,7 @@ from lawref import LawRef
 BASE = "https://www.normattiva.it"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-TIMEOUT = 25
+TIMEOUT = (5, 20)            # (connessione, lettura)
 
 
 @dataclass
@@ -78,7 +80,7 @@ ORDINALI = {"bis": 2, "ter": 3, "quater": 4, "quinquies": 5, "sexies": 6, "septi
             "octies": 8, "novies": 9, "nonies": 9, "decies": 10, "undecies": 11,
             "duodecies": 12, "terdecies": 13, "quaterdecies": 14, "quinquiesdecies": 15,
             "sexiesdecies": 16, "septiesdecies": 17, "octiesdecies": 18, "duodevicies": 18,
-            "novesdecies": 19, "undevicies": 19, "vicies": 20}
+            "novesdecies": 19, "noviesdecies": 19, "undevicies": 19, "vicies": 20}
 
 
 def _split_articolo(articolo: str):
@@ -336,9 +338,13 @@ def _parse_index(html: str, ref: "lawref.LawRef") -> list:
     """Estrae l'albero: partizioni (Titoli/Capi) e articoli con la query per aprirli."""
     # heading = div di sola partizione (testo + <br>), non inghiotte l'header pagina
     heading_re = r"<div[^>]*>([^<][^>]*?(?:<br\s*/?>[^<]*)*)</div></span></div></li>"
-    art_re = (r"showArticle\('(?:/atto/caricaArticolo\?[^']+)',\s*this\);\""
+    art_re = (r"showArticle\('(/atto/caricaArticolo\?[^']+)',\s*this\);\""
               r"\s*class=\"numero_articolo\"[^>]*>([^<]+)</a>")
     combined = re.compile(heading_re + "|" + art_re, re.S)
+    # Codici = allegati di un R.D.: la stessa pagina elenca il corpo del decreto
+    # (flagTipoArticolo=0) e gli allegati (1, 2, ...). Si tengono SOLO gli articoli
+    # dell'allegato giusto, altrimenti l'indice del c.c. sono i 2 articoli del R.D.
+    flag = ref.flag_allegato() if getattr(ref, "allegato", None) else None
 
     short = ref.short()
     groups, seen = [], set()
@@ -356,12 +362,23 @@ def _parse_index(html: str, ref: "lawref.LawRef") -> list:
                     groups.append(current)
                 current = {"partition": lab, "articles": []}
         else:
-            num = re.sub(r"\s+", " ", m.group(2)).strip()
-            if re.match(r"^\d", num) and "agg" not in num.lower() and "orig" not in num.lower():
-                if num in seen:
+            link = _html.unescape(m.group(2))
+            if flag is not None:
+                fm = re.search(r"flagTipoArticolo=(\d+)", link)
+                if not fm or fm.group(1) != flag:
                     continue
-                seen.add(num)
-                current["articles"].append({"num": num, "q": f"art {num} {short}"})
+            # varianti puntate (416-bis.1) e numerazioni anomale (314/2): non sono
+            # articoli autonomi apribili con un riferimento "art N": fuori indice.
+            if _sotto1(link) not in (None, 10):
+                continue
+            num = re.sub(r"\s+", " ", m.group(3)).strip()
+            num = re.sub(r"^art(?:icolo)?\.?\s*", "", num, flags=re.I)
+            if not re.fullmatch(r"\d+(?: [a-z]+)?", num):
+                continue                      # "orig.", "agg.2", "314/2", ...
+            if num in seen:
+                continue
+            seen.add(num)
+            current["articles"].append({"num": num, "q": f"art {num} {short}"})
     if current["articles"]:
         groups.append(current)
     return groups

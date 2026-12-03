@@ -10,7 +10,9 @@ Endpoint:
 """
 from __future__ import annotations
 
+import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
@@ -27,15 +29,29 @@ import enrich
 import lawref
 import pagine
 import search
-from normattiva import fetch_article, fetch_index, resolve_law
+from normattiva import fetch_article, resolve_law
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
+log = logging.getLogger("norma-express")
 
 app = FastAPI(title="Norma Express", version="1.0")
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+@app.middleware("http")
+async def tempi(request: Request, call_next):
+    """Server-Timing: il tempo di ogni risposta e' visibile nel browser (DevTools >
+    Network) e con curl, cosi' la lentezza si misura invece di supporla."""
+    t = time.perf_counter()
+    resp = await call_next(request)
+    ms = (time.perf_counter() - t) * 1000
+    resp.headers["Server-Timing"] = f"app;dur={ms:.0f}"
+    if request.url.path.startswith("/api/") and ms > 3000:
+        log.warning("lento: %s %.0f ms", request.url.path, ms)
+    return resp
 
 
 class Query(BaseModel):
@@ -59,7 +75,10 @@ class DomandaReq(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "service": "norma-express"}
+    # "motori": stato dell'interruttore per motore di ricerca (diagnosi dei blocchi
+    # da IP datacenter). Nessun dato personale.
+    return {"status": "ok", "service": "norma-express",
+            "ricerca": search.provider_status(), "motori": search.interruttore.riepilogo()}
 
 
 @app.post("/api/ricerca")
@@ -120,12 +139,6 @@ def _resolve_ref(q: Query):
     return ref, label
 
 
-def _index_payload(idx):
-    return {"ok": idx.ok, "act_title": idx.act_title, "label": idx.label,
-            "permalink": idx.permalink, "groups": idx.groups, "total": idx.total,
-            "error": idx.error}
-
-
 @app.post("/api/articolo")
 def articolo(q: Query):
     """Articolo preciso, OPPURE indice della legge se la ricerca e' per parole chiave."""
@@ -133,26 +146,22 @@ def articolo(q: Query):
     if not label:
         return {"ok": False, "error": "Inserisci un articolo di legge o una richiesta."}
 
-    # 1) Riferimento con articolo -> il testo dell'articolo
+    # 1) Riferimento con articolo -> il testo dell'articolo (cache condivisa con
+    #    le pagine: stesso testo Normattiva, con data di estrazione e permalink)
     if ref and ref.articolo:
-        a = fetch_article(ref)
-        article = {
-            "ok": a.ok, "query_label": a.query_label, "act_title": a.act_title,
-            "article_heading": a.article_heading, "text": a.text,
-            "in_force_from": a.in_force_from, "permalink": a.permalink,
-            "updates": a.updates, "error": a.error,
-            "abrogato": a.abrogato, "versions": a.versions, "vigenza": a.vigenza,
-        }
+        article = pagine.articolo_api(ref)
         return {"ok": True, "mode": "article", "label": label,
-                "reference_found": True, "article": article}
+                "reference_found": True, "article": article,
+                "page_url": article.get("page_url")}
 
     # 2) Legge senza articolo, o parola chiave -> INDICE / voci della legge
     law = ref or resolve_law(q.query or label)
     if law:
-        idx = fetch_index(law)
-        if idx.ok:
-            return {"ok": True, "mode": "index", "label": idx.label,
-                    "reference_found": True, "index": _index_payload(idx)}
+        idx = pagine.indice_api(law)
+        if idx:
+            return {"ok": True, "mode": "index", "label": idx["label"],
+                    "reference_found": True, "index": idx,
+                    "page_url": idx.get("page_url")}
 
     # 3) Nessuna legge individuata -> solo ricerca web (interpretazione/giurisprudenza)
     return {"ok": True, "mode": "none", "label": label,
@@ -287,6 +296,10 @@ if FRONTEND.exists():
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
         return FileResponse(str(FRONTEND / "favicon.svg"), media_type="image/svg+xml")
+
+    # Indice dell'atto (/codice-civile): percorso generico, va registrato PER ULTIMO.
+    app.add_api_route("/{atto_slug}", pagine.pagina_indice, methods=["GET"],
+                      response_class=HTMLResponse, include_in_schema=False)
 
 
 if __name__ == "__main__":

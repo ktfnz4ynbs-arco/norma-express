@@ -41,7 +41,9 @@ OK, NOTFOUND, UNAVAILABLE = "ok", "notfound", "unavailable"
 
 # Da incrementare quando cambia il modo di estrarre gli articoli da Normattiva.
 # v2 (2026-11-08): gli articoli bis/ter/... restituivano l'articolo base.
-VERSIONE_DATI = 2
+# v3 (2026-12-03): l'indice dei codici conteneva solo gli articoli del R.D. di
+#     approvazione (c.c.: 2 articoli invece di 3.218) -> sitemap quasi vuote.
+VERSIONE_DATI = 3
 
 
 def _data_dir() -> Path:
@@ -120,7 +122,8 @@ class Store:
                                                now, changed))
 
     # ------------------------------------------------------------------ recupero
-    def _fetch(self, chiave, gruppo, sotto, fetcher, max_wait=MAX_WAIT) -> tuple[str, Optional[dict]]:
+    def _fetch(self, chiave, gruppo, sotto, fetcher, max_wait=MAX_WAIT,
+               limita: bool = True) -> tuple[str, Optional[dict]]:
         """Esegue fetcher() una sola volta per chiave anche con richieste concorrenti.
 
         fetcher -> (status, data): status in OK / NOTFOUND / UNAVAILABLE.
@@ -137,7 +140,8 @@ class Store:
                 return row["status"], json.loads(row["json"]) if row["json"] else None
             return UNAVAILABLE, None
         try:
-            self.limiter.acquire(max_wait)
+            if limita:
+                self.limiter.acquire(max_wait)
             status, data = fetcher()
             if status in (OK, NOTFOUND):
                 self._save(chiave, gruppo, sotto, status, data if status == OK else None)
@@ -151,9 +155,33 @@ class Store:
                 self._inflight.pop(chiave, None)
             ev.set()
 
+    def peek(self, chiave: str, gruppo: str = "", sotto: str = "",
+             fetcher: Optional[Callable] = None) -> Optional[dict]:
+        """Solo cio' che e' gia' in cache (OK), SENZA attendere Normattiva.
+
+        Se manca o e' scaduto e c'e' un fetcher, l'aggiornamento parte in background:
+        la prossima richiesta lo trovera'. Serve ai dati accessori della pagina
+        (indice per breadcrumb e prec/succ) che non devono rallentare il testo."""
+        row = self._row(chiave)
+        fresh = row is not None and row["status"] == OK and \
+            time.time() - row["fetched_at"] < FRESH
+        if not fresh and fetcher is not None:
+            with self._inflight_lock:
+                running = chiave in self._inflight
+            if not running:
+                self._bg.submit(self._fetch, chiave, gruppo, sotto, fetcher, 3600)
+        if row is None or row["status"] != OK or not row["json"]:
+            return None
+        return json.loads(row["json"])
+
     def get(self, chiave: str, gruppo: str, sotto: str,
-            fetcher: Callable[[], tuple[str, Optional[dict]]]) -> dict:
-        """-> {status, data, fetched_at, changed_at, stale}"""
+            fetcher: Callable[[], tuple[str, Optional[dict]]],
+            limita: bool = True) -> dict:
+        """-> {status, data, fetched_at, changed_at, stale}
+
+        limita=False: la ricerca di una PERSONA (/api/articolo) non si mette in coda
+        dietro al crawler. Single-flight e cache valgono comunque; senza cache e'
+        lo stesso traffico verso Normattiva di prima, quando la cache non c'era."""
         row = self._row(chiave)
         now = time.time()
         if row:
@@ -167,7 +195,7 @@ class Store:
             if row["status"] == OK and age < STALE_MAX:
                 self._bg.submit(self._fetch, chiave, gruppo, sotto, fetcher, 3600)
                 return hit
-        status, data = self._fetch(chiave, gruppo, sotto, fetcher)
+        status, data = self._fetch(chiave, gruppo, sotto, fetcher, limita=limita)
         if status == UNAVAILABLE and row and row["status"] == OK:
             return {"status": OK, "data": json.loads(row["json"]),
                     "fetched_at": row["fetched_at"], "changed_at": row["changed_at"],

@@ -34,7 +34,7 @@ from lawref import LawRef
 BASE = "https://www.normattiva.it"
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-TIMEOUT = 25
+TIMEOUT = (5, 20)   # (connessione, lettura): Normattiva e' lenta ma non va aspettata 25 s
 
 
 @dataclass

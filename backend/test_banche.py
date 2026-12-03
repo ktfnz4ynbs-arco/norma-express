@@ -33,6 +33,7 @@ def _finto_provider(mappa):
 
 
 def _usa(monkeypatch_like, engine):
+    search.cache_clear()      # la cache delle ricerche non deve passare da un test all'altro
     search._engines = lambda: [engine]
 
 

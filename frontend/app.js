@@ -126,8 +126,21 @@ function syncUrl(q) {
 
 /* `iniziale` = risposta di /api/articolo gia' resa dal server (pagina articolo
    /codice-civile/art-2043): niente seconda richiesta a Normattiva, si parte dalla fase 2. */
+/* Numero della ricerca in corso: una risposta in ritardo di una ricerca vecchia non deve
+   MAI sovrascrivere quella nuova (mostrerebbe un articolo e le fonti di un altro). */
+let searchSeq = 0;
+
+function postJson(url, payload) {
+  return fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }).then((r) => r.json());
+}
+
 async function runSearch(payload, iniziale) {
   if (iniziale) return mostraRisultati(payload, iniziale);
+  const seq = ++searchSeq;
   document.querySelectorAll(".solo-pagina").forEach((el) => el.remove());
   syncUrl(payload.query || [payload.articolo && `art ${payload.articolo}`,
     payload.tipo, payload.numero && payload.anno && `${payload.numero}/${payload.anno}`]
@@ -137,13 +150,16 @@ async function runSearch(payload, iniziale) {
   showStatus('<span class="spinner" aria-hidden="true"></span>Ricerca su Normattiva…');
   setBusy(true);
   try {
+    // Le fonti partono SUBITO, in parallelo all'articolo (non servono al loro avvio:
+    // l'etichetta si ricava dalla query, senza rete). Cosi' il tempo totale e' quello
+    // della piu' lenta, non la SOMMA delle due. L'ORDINE a schermo non cambia: prima
+    // l'articolo (vincolo utente), le fonti si mostrano dopo che l'articolo e' reso.
+    const fontiPromise = postJson("/api/fonti", payload);
+    fontiPromise.catch(() => {});   // se la ricerca viene scartata, nessun errore "orfano"
+
     // FASE 1 — prima di tutto: l'articolo preciso della norma
-    const resArt = await fetch("/api/articolo", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const art = await resArt.json();
+    const art = await postJson("/api/articolo", payload);
+    if (seq !== searchSeq) return;
     if (!art.ok) {
       showStatus(`<span class="error-box">${esc(art.error || "Errore nella ricerca.")}</span>`, true);
       return;
@@ -154,15 +170,17 @@ async function runSearch(payload, iniziale) {
       renderArticle(art.article);
     }
     document.title = art.label ? `${art.label} — Norma Express` : BASE_TITLE;
-    await mostraRisultati(payload, art, true);
+    await mostraRisultati(payload, art, true, fontiPromise, seq);
   } catch (err) {
-    showStatus('<span class="error-box">Impossibile contattare il server. Riprova.</span>', true);
+    if (seq === searchSeq) {
+      showStatus('<span class="error-box">Impossibile contattare il server. Riprova.</span>', true);
+    }
   } finally {
-    setBusy(false);
+    if (seq === searchSeq) setBusy(false);
   }
 }
 
-async function mostraRisultati(payload, art, scroll) {
+async function mostraRisultati(payload, art, scroll, fontiPromise, seq) {
   try {
     if (!scroll && art.article) renderVigenza(art.article);   // pagina: il resto e' gia' nell'HTML
     currentLabel = art.label || "";
@@ -180,12 +198,8 @@ async function mostraRisultati(payload, art, scroll) {
     if (scroll) resultsEl.scrollIntoView({ behavior: "smooth", block: "start" });
 
     // FASE 2 — le fonti (interpretazione + giurisprudenza), elenco combinato
-    const resFonti = await fetch("/api/fonti", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const fonti = await resFonti.json();
+    const fonti = await (fontiPromise || postJson("/api/fonti", payload));
+    if (seq !== undefined && seq !== searchSeq) return;   // ricerca superata da una piu' recente
     const interp = (fonti.ok && fonti.interpretazioni) || [];
     const giuri = (fonti.ok && fonti.giurisprudenza) || [];
     const combined = dedupeByUrl([...interp, ...giuri]);
@@ -347,6 +361,16 @@ function renderArticle(a) {
   if (a.in_force_from) meta.push(metaItem("In vigore dal", a.in_force_from));
   if (a.versions > 1) meta.push(metaItem("Versioni dell'articolo", `${a.versions} (vigente: ultima)`));
   if (a.abrogato) meta.push('<span class="m-item m-abrogato">⚠ Articolo abrogato</span>');
+  // Provenienza dichiarata: da dove viene il testo e QUANDO e' stato verificato.
+  const prov = a.provenienza;
+  if (prov && prov.verificato_il) {
+    const quando = new Date(prov.verificato_il).toLocaleString("it-IT",
+      { dateStyle: "short", timeStyle: "short" });
+    meta.push(metaItem("Fonte", `${prov.fonte || "Normattiva"} · verificato il ${quando}`));
+    if (prov.copia_non_aggiornata) {
+      meta.push('<span class="m-item m-abrogato">⚠ Normattiva non risponde: questa è una copia non aggiornata, verifica sul link ufficiale</span>');
+    }
+  }
   $("#art-meta").innerHTML = meta.join("");
 
   const body = $("#art-body");

@@ -14,11 +14,16 @@ from __future__ import annotations
 
 import html as _html
 import re
+import threading
+import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Optional
 from urllib.parse import urlparse
 
 import requests
+
+import rete
 
 
 def _domain(url: str) -> str:
@@ -29,31 +34,127 @@ def _domain(url: str) -> str:
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-TIMEOUT = 10
+TIMEOUT = (3.05, 6)        # (connessione, lettura) per singola pagina fonte
+PAGINA_DEADLINE = 8.0      # secondi TOTALI per una pagina (anche se il sito "gocciola")
+PAGINA_MAX_BYTES = 1_500_000
 MAX_SUMMARY = 420
+
+# Cache delle pagine fonte (in RAM): la stessa pagina serve alla sintesi, alle massime e
+# alle domande di approfondimento. Un recupero fallito si ricorda per poco, cosi' non si
+# ritenta subito ma nemmeno si resta "ciechi" a lungo.
+PAGINA_TTL = 6 * 3600
+PAGINA_TTL_FALLITA = 120
+PAGINA_MAX_VOCI = 80
+PAGINA_MAX_CHARS = 400_000
+_pagine: "OrderedDict" = OrderedDict()     # url -> (scadenza, html|None)
+_sintesi: "OrderedDict" = OrderedDict()    # chiave -> (scadenza, risultato)
+SINTESI_MAX_VOCI = 64
+_lock = threading.Lock()
+
+
+def cache_clear() -> None:
+    """Per i test."""
+    with _lock:
+        _pagine.clear()
+        _sintesi.clear()
+
+
+def _lru_get(d: "OrderedDict", k):
+    with _lock:
+        v = d.get(k)
+        if v is None:
+            return False, None
+        if v[0] < time.monotonic():
+            d.pop(k, None)
+            return False, None
+        d.move_to_end(k)
+        return True, v[1]
+
+
+def _lru_put(d: "OrderedDict", k, val, ttl: float, cap: int) -> None:
+    with _lock:
+        d[k] = (time.monotonic() + ttl, val)
+        d.move_to_end(k)
+        while len(d) > cap:
+            d.popitem(last=False)
 STOPWORDS = {"della", "delle", "degli", "dello", "nella", "nelle", "sulla", "sulle",
              "con", "per", "che", "una", "uno", "gli", "dei", "del", "alla", "alle",
              "art", "articolo", "legge", "codice", "comma"}
 
 
 # ------------------------------------------------------------------ fetching
-def _get(url: str) -> Optional[str]:
+def _decodifica(raw: bytes, header_charset: Optional[str]) -> str:
+    """Testo da byte grezzi. Brocardi & co. non sempre dichiarano bene la codifica
+    (vedi CLAUDE.md): UTF-8 se valido, altrimenti si rileva, altrimenti latin-1."""
+    if header_charset and header_charset.lower() not in ("iso-8859-1", "latin-1", "latin1"):
+        try:
+            return raw.decode(header_charset)
+        except (LookupError, UnicodeDecodeError):
+            pass
     try:
-        r = requests.get(url, headers={"User-Agent": UA,
-                                       "Accept-Language": "it-IT,it;q=0.9"},
-                         timeout=TIMEOUT)
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        pass
+    # Il server dichiara latin-1 e non e' UTF-8: ci si fida (cp1252 ne e' il superinsieme).
+    if header_charset:
+        return raw.decode("cp1252", errors="replace")
+    # Nessuna dichiarazione: si rileva, ma solo con buona confidenza (su testi brevi
+    # il rilevatore sbaglia); altrimenti cp1252, la scelta piu' probabile per l'italiano.
+    try:
+        from requests.compat import chardet
+        res = chardet.detect(raw[:60000]) or {}
+        if res.get("encoding") and (res.get("confidence") or 0) >= 0.8:
+            return raw.decode(res["encoding"], errors="replace")
+    except Exception:
+        pass
+    return raw.decode("cp1252", errors="replace")
+
+
+def _scarica(url: str) -> Optional[str]:
+    """Scarica UNA pagina HTML con tetto di tempo e di dimensione."""
+    r = None
+    try:
+        r = rete.get(url, headers={"User-Agent": UA, "Accept-Language": "it-IT,it;q=0.9"},
+                     timeout=TIMEOUT, stream=True)
         r.raise_for_status()
         # solo HTML: PDF/Office/binari produrrebbero testo illeggibile
         ctype = (r.headers.get("Content-Type") or "").lower()
         if ctype and "html" not in ctype and "text/plain" not in ctype:
             return None
-        if r.content[:5] == b"%PDF-":
+        fine = time.monotonic() + PAGINA_DEADLINE
+        pezzi, tot = [], 0
+        for blocco in r.iter_content(65536):
+            pezzi.append(blocco)
+            tot += len(blocco)
+            if tot >= PAGINA_MAX_BYTES or time.monotonic() > fine:
+                break
+        raw = b"".join(pezzi)
+        if raw[:5] == b"%PDF-":
             return None
-        if r.encoding in (None, "ISO-8859-1"):
-            r.encoding = r.apparent_encoding or "utf-8"
-        return r.text
+        charset = None
+        m = re.search(r"charset=([\w-]+)", ctype)
+        if m:
+            charset = m.group(1)
+        return _decodifica(raw, charset)
     except requests.RequestException:
         return None
+    finally:
+        if r is not None:
+            r.close()
+
+
+def _get(url: str) -> Optional[str]:
+    """Pagina HTML della fonte, dalla cache se gia' vista da poco."""
+    trovato, html = _lru_get(_pagine, url)
+    if trovato:
+        return html
+    html = _scarica(url)
+    if html is None:
+        _lru_put(_pagine, url, None, PAGINA_TTL_FALLITA, PAGINA_MAX_VOCI)
+        return None
+    html = html[:PAGINA_MAX_CHARS]      # stesso testo alla prima chiamata e dalla cache
+    _lru_put(_pagine, url, html, PAGINA_TTL, PAGINA_MAX_VOCI)
+    return html
 
 
 def _readable(text: str) -> bool:
@@ -242,6 +343,19 @@ def enrich(query: str, interp_urls: list, giuri_urls: list) -> dict:
     giuri_urls = giuri_urls or []
     all_urls = list(dict.fromkeys(interp_urls + giuri_urls))
 
+    # Stessa norma + stesse fonti = stessa sintesi: istantanea alla seconda richiesta.
+    chiave = (query, tuple(all_urls))
+    trovato, gia = _lru_get(_sintesi, chiave)
+    if trovato:
+        return gia
+    risultato = _enrich(query, all_urls)
+    # una sintesi vuota per un fallimento momentaneo non va ricordata a lungo
+    ttl = PAGINA_TTL if risultato.get("sintesi") else PAGINA_TTL_FALLITA
+    _lru_put(_sintesi, chiave, risultato, ttl, SINTESI_MAX_VOCI)
+    return risultato
+
+
+def _enrich(query: str, all_urls: list) -> dict:
     brocardi_url = next((u for u in all_urls if _is_brocardi_article(u)), None)
     bro = brocardi_extract(brocardi_url) if brocardi_url else {}
     extra = ([(s, brocardi_url) for s in _sentences(bro["spiegazione"])]

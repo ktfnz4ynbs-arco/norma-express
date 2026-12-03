@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -23,11 +23,21 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import cache
+import catalogo
 import enrich
 import lawref
 import pagine
 import search
 from normattiva import fetch_article, fetch_index, resolve_law
+
+# Quanto puo' essere vecchia una copia del testo di legge servita da una RICERCA.
+# Le pagine SEO tollerano 7 giorni (+ aggiornamento in background fino a 180):
+# per una ricerca giuridica e' troppo. Qui oltre questa soglia il testo viene
+# SEMPRE ricontrollato su Normattiva prima di essere mostrato; la copia vecchia
+# resta solo come ultima risorsa se Normattiva non risponde, ed e' dichiarata tale.
+# ARTICOLO_FRESCO_ORE=0 => sempre in diretta (nessuna copia).
+FRESCO_RICERCA = float(os.environ.get("ARTICOLO_FRESCO_ORE", "24")) * 3600
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -126,6 +136,76 @@ def _index_payload(idx):
             "error": idx.error}
 
 
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _article_dict(a) -> dict:
+    return {
+        "ok": a.ok, "query_label": a.query_label, "act_title": a.act_title,
+        "article_heading": a.article_heading, "text": a.text,
+        "in_force_from": a.in_force_from, "permalink": a.permalink,
+        "updates": a.updates, "error": a.error,
+        "abrogato": a.abrogato, "versions": a.versions, "vigenza": a.vigenza,
+    }
+
+
+def _articolo_payload(ref) -> dict:
+    """Testo ufficiale dell'articolo da Normattiva, con cache e PROVENIENZA dichiarata.
+
+    Condivide la cache con le pagine /{atto}/art-{n} (stessa chiave): un articolo gia'
+    visto da una ricerca o da un crawler non costa piu' le 2 richieste a Normattiva.
+    Il testo e' sempre quello estratto da Normattiva, mai rielaborato; la risposta dice
+    DA DOVE viene (`provenienza.fonte`) e QUANDO e' stato verificato (`verificato_il`).
+    """
+    slug = catalogo.slug_di(ref)
+    art = catalogo.norm_articolo(ref.articolo or "")
+    atto = catalogo.atto_da_slug(slug) if slug else None
+    if atto and art:
+        hit = cache.store().get(
+            f"art:{slug}:{art}", f"art:{slug}", art,
+            pagine._fetch_articolo(atto.ref_articolo(art)),
+            fresh=FRESCO_RICERCA, stale_max=0, utente=True)
+        if hit["status"] == cache.OK:
+            d = {k: v for k, v in hit["data"].items() if k != "network_error"}
+            d["query_label"] = ref.label            # l'etichetta e' quella della ricerca
+            d["vigenza"] = ref.vigenza or ""
+            d["provenienza"] = {"fonte": "Normattiva", "url": d.get("permalink", ""),
+                                "verificato_il": _iso(hit["fetched_at"]),
+                                # True = Normattiva non rispondeva: copia piu' vecchia della soglia
+                                "copia_non_aggiornata": bool(hit["stale"])}
+            return d
+        if hit["status"] == cache.UNAVAILABLE:
+            return {"ok": False, "query_label": ref.label, "act_title": "",
+                    "article_heading": "", "text": "", "in_force_from": "",
+                    "permalink": ref.permalink() or "", "updates": [],
+                    "error": "Normattiva non risponde in questo momento e non ho una copia "
+                             "verificata di questo articolo. Riprova tra poco o aprilo "
+                             "direttamente su Normattiva.",
+                    "abrogato": False, "versions": 0, "vigenza": ref.vigenza or ""}
+        # NOTFOUND: si rifa' il recupero per restituire il messaggio d'errore preciso
+    return _article_dict(fetch_article(ref))
+
+
+def _indice_payload(law):
+    """Indice della legge (Titoli/Capi + numeri di articolo), in cache. None se non estraibile."""
+    permalink = law.permalink()
+    if not permalink:
+        return None
+
+    def f():
+        idx = fetch_index(law)
+        if idx.ok:
+            return cache.OK, _index_payload(idx)
+        return (cache.UNAVAILABLE if idx.network_error else cache.NOTFOUND), None
+
+    hit = cache.store().get(f"api-idx:{permalink}", "api-idx", permalink, f,
+                            fresh=FRESCO_RICERCA, stale_max=0, utente=True)
+    if hit["status"] != cache.OK:
+        return None
+    return dict(hit["data"], verificato_il=_iso(hit["fetched_at"]))
+
+
 @app.post("/api/articolo")
 def articolo(q: Query):
     """Articolo preciso, OPPURE indice della legge se la ricerca e' per parole chiave."""
@@ -135,24 +215,16 @@ def articolo(q: Query):
 
     # 1) Riferimento con articolo -> il testo dell'articolo
     if ref and ref.articolo:
-        a = fetch_article(ref)
-        article = {
-            "ok": a.ok, "query_label": a.query_label, "act_title": a.act_title,
-            "article_heading": a.article_heading, "text": a.text,
-            "in_force_from": a.in_force_from, "permalink": a.permalink,
-            "updates": a.updates, "error": a.error,
-            "abrogato": a.abrogato, "versions": a.versions, "vigenza": a.vigenza,
-        }
         return {"ok": True, "mode": "article", "label": label,
-                "reference_found": True, "article": article}
+                "reference_found": True, "article": _articolo_payload(ref)}
 
     # 2) Legge senza articolo, o parola chiave -> INDICE / voci della legge
     law = ref or resolve_law(q.query or label)
     if law:
-        idx = fetch_index(law)
-        if idx.ok:
-            return {"ok": True, "mode": "index", "label": idx.label,
-                    "reference_found": True, "index": _index_payload(idx)}
+        idx = _indice_payload(law)
+        if idx:
+            return {"ok": True, "mode": "index", "label": idx["label"],
+                    "reference_found": True, "index": idx}
 
     # 3) Nessuna legge individuata -> solo ricerca web (interpretazione/giurisprudenza)
     return {"ok": True, "mode": "none", "label": label,

@@ -35,6 +35,7 @@ FRESH = 7 * 86400
 STALE_MAX = 180 * 86400
 NEG_TTL = 86400
 FETCH_INTERVAL = float(os.environ.get("NORMATTIVA_FETCH_INTERVAL", "2.0"))
+USER_INTERVAL = float(os.environ.get("NORMATTIVA_USER_INTERVAL", "0.25"))
 MAX_WAIT = 20.0          # oltre: meglio un 503 subito che far aspettare il crawler
 
 OK, NOTFOUND, UNAVAILABLE = "ok", "notfound", "unavailable"
@@ -75,6 +76,9 @@ class Store:
     def __init__(self, path: Optional[Path] = None, interval: float = FETCH_INTERVAL):
         self.path = str(path or _data_dir() / "cache.sqlite")
         self.limiter = _Limiter(interval)
+        # corsia delle ricerche interattive: stesso freno, ma molto piu' corto.
+        # Con interval=0 (test) resta 0.
+        self.limiter_utente = _Limiter(min(interval, USER_INTERVAL))
         self._inflight: dict[str, threading.Event] = {}
         self._inflight_lock = threading.Lock()
         self._bg = ThreadPoolExecutor(max_workers=1, thread_name_prefix="refresh")
@@ -120,10 +124,13 @@ class Store:
                                                now, changed))
 
     # ------------------------------------------------------------------ recupero
-    def _fetch(self, chiave, gruppo, sotto, fetcher, max_wait=MAX_WAIT) -> tuple[str, Optional[dict]]:
+    def _fetch(self, chiave, gruppo, sotto, fetcher, max_wait=MAX_WAIT,
+               utente=False) -> tuple[str, Optional[dict]]:
         """Esegue fetcher() una sola volta per chiave anche con richieste concorrenti.
 
         fetcher -> (status, data): status in OK / NOTFOUND / UNAVAILABLE.
+        `utente`: ricerca interattiva -> corsia propria, cosi' non aspetta in coda
+        dietro ai crawler (che restano frenati a ~1 richiesta/2 s).
         """
         with self._inflight_lock:
             ev = self._inflight.get(chiave)
@@ -137,7 +144,7 @@ class Store:
                 return row["status"], json.loads(row["json"]) if row["json"] else None
             return UNAVAILABLE, None
         try:
-            self.limiter.acquire(max_wait)
+            (self.limiter_utente if utente else self.limiter).acquire(max_wait)
             status, data = fetcher()
             if status in (OK, NOTFOUND):
                 self._save(chiave, gruppo, sotto, status, data if status == OK else None)
@@ -152,22 +159,31 @@ class Store:
             ev.set()
 
     def get(self, chiave: str, gruppo: str, sotto: str,
-            fetcher: Callable[[], tuple[str, Optional[dict]]]) -> dict:
-        """-> {status, data, fetched_at, changed_at, stale}"""
+            fetcher: Callable[[], tuple[str, Optional[dict]]],
+            fresh: float = FRESH, stale_max: float = STALE_MAX,
+            utente: bool = False) -> dict:
+        """-> {status, data, fetched_at, changed_at, stale}
+
+        `fresh` / `stale_max`: finestre di freschezza. Le pagine SEO usano i valori di
+        default (7 giorni + aggiornamento in background fino a 180). La RICERCA
+        interattiva li stringe: `stale_max=0` = mai servire una copia scaduta senza
+        averla prima ricontrollata su Normattiva (la copia vecchia resta solo come
+        ultima risorsa se Normattiva non risponde, e viene segnalata con `stale`).
+        """
         row = self._row(chiave)
         now = time.time()
         if row:
             age = now - row["fetched_at"]
-            ttl = FRESH if row["status"] == OK else NEG_TTL
+            ttl = fresh if row["status"] == OK else NEG_TTL
             data = json.loads(row["json"]) if row["json"] else None
             hit = {"status": row["status"], "data": data, "fetched_at": row["fetched_at"],
                    "changed_at": row["changed_at"], "stale": age >= ttl}
             if age < ttl:
                 return hit
-            if row["status"] == OK and age < STALE_MAX:
+            if row["status"] == OK and age < stale_max:
                 self._bg.submit(self._fetch, chiave, gruppo, sotto, fetcher, 3600)
                 return hit
-        status, data = self._fetch(chiave, gruppo, sotto, fetcher)
+        status, data = self._fetch(chiave, gruppo, sotto, fetcher, utente=utente)
         if status == UNAVAILABLE and row and row["status"] == OK:
             return {"status": OK, "data": json.loads(row["json"]),
                     "fetched_at": row["fetched_at"], "changed_at": row["changed_at"],

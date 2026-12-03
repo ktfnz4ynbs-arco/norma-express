@@ -16,15 +16,21 @@ from __future__ import annotations
 import html as _html
 import os
 import re
+import threading
+import time
+from collections import OrderedDict
 from dataclasses import dataclass, asdict
+from datetime import datetime, timezone
 from urllib.parse import unquote, urlparse, quote_plus
 
 import requests
 from concurrent.futures import ThreadPoolExecutor
 
+import rete
+
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 " \
      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-TIMEOUT = 20
+TIMEOUT = rete.TIMEOUT   # (connessione, lettura): prima 20 s secchi, per OGNI tentativo
 DDG = "https://html.duckduckgo.com/html/"
 STARTPAGE = "https://www.startpage.com/sp/search"
 BRAVE_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
@@ -95,10 +101,90 @@ def _rank(hits: list, n: int, drop_docs: bool = True) -> list:
     return hits[:n]
 
 
+# ------------------------------------------- INTERRUTTORE per provider bloccati
+# Da IP datacenter (Railway) Startpage e DuckDuckGo rispondono spesso con errori
+# o pagine "challenge". Prima ogni ricerca ritentava SEMPRE entrambi, uno dopo
+# l'altro, ciascuno con 20 s di timeout: fino a 40 s per ottenere zero risultati.
+# Ora, dopo FALLIMENTI_MAX fallimenti consecutivi un provider viene saltato per
+# PAUSA_PROVIDER secondi. Conta solo il FALLIMENTO (errore di rete, blocco,
+# challenge), mai una ricerca legittimamente senza risultati.
+FALLIMENTI_MAX = 2
+PAUSA_PROVIDER = 90.0
+_stato_provider: dict = {}          # nome -> {"fail": n, "fino": timestamp}
+_stato_lock = threading.Lock()
+
+
+def _provider_ok(nome: str) -> None:
+    with _stato_lock:
+        _stato_provider.pop(nome, None)
+
+
+def _provider_ko(nome: str) -> None:
+    with _stato_lock:
+        st = _stato_provider.setdefault(nome, {"fail": 0, "fino": 0.0})
+        st["fail"] += 1
+        if st["fail"] >= FALLIMENTI_MAX:
+            st["fino"] = time.monotonic() + PAUSA_PROVIDER
+
+
+def _provider_in_pausa(nome: str) -> bool:
+    with _stato_lock:
+        st = _stato_provider.get(nome)
+        return bool(st and st["fino"] > time.monotonic())
+
+
+def reset_provider() -> None:
+    """Per i test: azzera lo stato dell'interruttore."""
+    with _stato_lock:
+        _stato_provider.clear()
+
+
+# --------------------------------------------- CACHE delle ricerche web (in RAM)
+# Stessa ricerca = stessa risposta, senza ricontattare il motore: e' anche la
+# difesa migliore contro i blocchi anti-bot, che scattano sul NUMERO di richieste.
+# Una ricerca andata a vuoto resta in cache solo pochi secondi, cosi' un blocco
+# momentaneo non diventa "nessun risultato" per ore.
+WEB_TTL = float(os.environ.get("WEB_CACHE_TTL", str(6 * 3600)))
+WEB_TTL_VUOTO = 45.0
+WEB_MAX = 512
+WEB_BUDGET = 12.0       # secondi: oltre, non si provano altri provider
+_web_cache: "OrderedDict" = OrderedDict()   # chiave -> (scadenza, risultati)
+_web_inflight: dict = {}
+_web_lock = threading.Lock()
+
+
+def cache_clear() -> None:
+    """Per i test: svuota cache ricerche e stato dell'interruttore."""
+    with _web_lock:
+        _web_cache.clear()
+    reset_provider()
+
+
+def _cache_get(chiave):
+    with _web_lock:
+        voce = _web_cache.get(chiave)
+        if voce is None:
+            return None
+        if voce[0] < time.monotonic():
+            _web_cache.pop(chiave, None)
+            return None
+        _web_cache.move_to_end(chiave)
+        return [dict(h) for h in voce[1]]
+
+
+def _cache_put(chiave, risultati: list) -> None:
+    ttl = WEB_TTL if risultati else WEB_TTL_VUOTO
+    with _web_lock:
+        _web_cache[chiave] = (time.monotonic() + ttl, [dict(h) for h in risultati])
+        _web_cache.move_to_end(chiave)
+        while len(_web_cache) > WEB_MAX:
+            _web_cache.popitem(last=False)
+
+
 # ---------------------------------------------------------------- Brave API
 def _brave(query: str, n: int, dedupe: str = "domain") -> list:
     try:
-        r = requests.get(
+        r = rete.get(
             BRAVE_ENDPOINT,
             headers={"X-Subscription-Token": BRAVE_KEY, "Accept": "application/json"},
             params={"q": query, "count": max(n * 2, 10), "country": "it",
@@ -108,7 +194,9 @@ def _brave(query: str, n: int, dedupe: str = "domain") -> list:
         r.raise_for_status()
         data = r.json()
     except (requests.RequestException, ValueError):
+        _provider_ko("brave")
         return []
+    _provider_ok("brave")
 
     hits, seen = [], set()
     for item in (data.get("web", {}) or {}).get("results", []):
@@ -138,13 +226,16 @@ def _unwrap(url: str) -> str:
 
 def _ddg(query: str, n: int, dedupe: str = "domain") -> list:
     try:
-        r = requests.post(DDG, data={"q": query}, headers={"User-Agent": UA}, timeout=TIMEOUT)
+        r = rete.post(DDG, data={"q": query}, headers={"User-Agent": UA}, timeout=TIMEOUT)
         r.raise_for_status()
     except requests.RequestException:
+        _provider_ko("ddg")
         return []
     # pagina di challenge/anomaly: nessun risultato utile
     if "result__a" not in r.text:
+        _provider_ko("ddg")
         return []
+    _provider_ok("ddg")
 
     hits, seen = [], set()
     for b in re.split(r'class="result[ _]', r.text)[1:]:
@@ -172,7 +263,7 @@ def _ddg(query: str, n: int, dedupe: str = "domain") -> list:
 def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain") -> list:
     """Risultati Google via Startpage: nessuna API key, nessuna registrazione."""
     try:
-        r = requests.get(
+        r = rete.get(
             STARTPAGE, params={"query": query, "cat": "web"},
             headers={"User-Agent": UA, "Accept-Language": "it-IT,it;q=0.9",
                      "Accept": "text/html,application/xhtml+xml"},
@@ -180,7 +271,14 @@ def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain
         )
         r.raise_for_status()
     except requests.RequestException:
+        _provider_ko("startpage")
         return []
+
+    # 200 ma con una pagina di verifica anti-bot al posto dei risultati = blocco
+    if "result-title" not in r.text and re.search(r"captcha|unusual traffic", r.text, re.I):
+        _provider_ko("startpage")
+        return []
+    _provider_ok("startpage")
 
     clean = re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", r.text)
     snips = [_strip(s) for s in re.findall(
@@ -214,20 +312,74 @@ def _engines():
     return chain
 
 
-def web_search(query: str, n: int = 6, dedupe: str = "domain") -> list:
-    """Prova i provider keyless in sequenza finche' uno restituisce risultati.
+_NOMI_PROVIDER = {"_brave": "brave", "_startpage": "startpage", "_ddg": "ddg"}
 
-    `dedupe="url"` serve alle ricerche ristrette a un singolo dominio
-    (operatore `site:`): deduplicando per dominio tornerebbe UN solo risultato.
+
+def _nome_provider(engine) -> str:
+    return _NOMI_PROVIDER.get(getattr(engine, "__name__", ""), "")
+
+
+def _web_search_diretto(query: str, n: int, dedupe: str, engines: list) -> list:
+    """Prova i provider in ordine, saltando quelli in pausa, entro WEB_BUDGET secondi.
+
+    Ogni risultato porta `consultato_il` (UTC): QUANDO la ricerca e' stata fatta
+    davvero, anche se poi viene servita dalla cache. Una fonte terza va sempre
+    letta insieme alla data in cui e' stata consultata.
     """
-    for engine in _engines():
+    t0 = time.monotonic()
+    # se TUTTI i provider sono in pausa si prova comunque: meglio un tentativo che il vuoto
+    candidati = [e for e in engines if not _provider_in_pausa(_nome_provider(e))] or engines
+    consultato = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for engine in candidati:
+        if time.monotonic() - t0 > WEB_BUDGET:
+            break
         try:
             hits = engine(query, n, dedupe=dedupe)
         except Exception:
             hits = []
         if hits:
-            return [asdict(h) for h in hits]
+            out = [asdict(h) for h in hits]
+            for h in out:
+                h["consultato_il"] = consultato
+            return out
     return []
+
+
+def web_search(query: str, n: int = 6, dedupe: str = "domain") -> list:
+    """Cerca sul web con la catena di provider, con cache e single-flight.
+
+    `dedupe="url"` serve alle ricerche ristrette a un singolo dominio
+    (operatore `site:`): deduplicando per dominio tornerebbe UN solo risultato.
+
+    Single-flight: se due richieste identiche arrivano insieme, il motore viene
+    interrogato UNA volta e la seconda aspetta il risultato della prima.
+    """
+    engines = _engines()
+    chiave = (query, n, dedupe, tuple(id(e) for e in engines))
+    hit = _cache_get(chiave)
+    if hit is not None:
+        return hit
+
+    with _web_lock:
+        ev = _web_inflight.get(chiave)
+        owner = ev is None
+        if owner:
+            ev = _web_inflight[chiave] = threading.Event()
+    if not owner:
+        ev.wait(WEB_BUDGET + 5)
+        hit = _cache_get(chiave)
+        if hit is not None:
+            return hit
+
+    try:
+        risultati = _web_search_diretto(query, n, dedupe, engines)
+        _cache_put(chiave, risultati)
+        return [dict(h) for h in risultati]
+    finally:
+        if owner:
+            with _web_lock:
+                _web_inflight.pop(chiave, None)
+            ev.set()
 
 
 def interpretazione(label: str, extra: str = "") -> list:
@@ -457,9 +609,15 @@ def motivi_genesi(label: str, extra: str = "", versioni: int = 0,
 def _institutional(query: str, prefer: list, n: int = 8) -> list:
     """Ricerca web (keyless) ri-ordinata dando priorita' ai domini del contesto.
     Tiene i PDF: per le fonti istituzionali sono i documenti ufficiali."""
-    hits = _startpage(query, 14, drop_docs=False)
+    chiave = ("ist", query, tuple(prefer), n)
+    gia = _cache_get(chiave)
+    if gia is not None:
+        return gia
+
+    consultato = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    hits = [] if _provider_in_pausa("startpage") else _startpage(query, 14, drop_docs=False)
     if not hits:
-        hits = _ddg(query, 14)
+        hits = [] if _provider_in_pausa("ddg") else _ddg(query, 14)
 
     def pref_score(h):
         for i, d in enumerate(prefer):
@@ -468,7 +626,9 @@ def _institutional(query: str, prefer: list, n: int = 8) -> list:
         return -1  # domini non prioritari in coda ma non esclusi
 
     hits.sort(key=pref_score, reverse=True)
-    return [asdict(h) for h in hits[:n]]
+    out = [dict(asdict(h), consultato_il=consultato) for h in hits[:n]]
+    _cache_put(chiave, out)
+    return out
 
 
 def gazzetta_ufficiale(query: str) -> dict:
@@ -501,8 +661,15 @@ def regionale(query: str) -> dict:
 
 def normattiva_url(query: str) -> str:
     """Trova il permalink Normattiva della legge che corrisponde alla parola chiave."""
+    chiave = ("nurl", query)
+    gia = _cache_get(chiave)
+    if gia:
+        return gia[0]["url"]
+    if _provider_in_pausa("startpage"):
+        return ""
     for h in _startpage(f"{query} normattiva", 10):
         if "normattiva.it" in h.url and ("uri-res" in h.url or "N2Ls" in h.url):
+            _cache_put(chiave, [{"url": h.url}])
             return h.url
     return ""
 

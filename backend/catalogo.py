@@ -22,7 +22,8 @@ from lawref import LawRef
 # Ordine: dal piu' lungo, perche' "ter" non mangi "terdecies".
 LATINI = sorted("""bis ter quater quinquies sexies septies octies novies nonies decies
 undecies duodecies terdecies quaterdecies quinquiesdecies sexiesdecies septiesdecies
-octiesdecies duodevicies novesdecies undevicies vicies""".split(), key=len, reverse=True)
+octiesdecies duodevicies novesdecies noviesdecies undevicies vicies
+quindecies sexdecies""".split(), key=len, reverse=True)
 _ART_RE = re.compile(r"^(\d{1,5})(?:[-\s]?(" + "|".join(LATINI) + r"))?$")
 
 

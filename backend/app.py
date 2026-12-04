@@ -10,7 +10,10 @@ Endpoint:
 """
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -37,6 +40,7 @@ from normattiva import fetch_article, fetch_index, resolve_law
 # SEMPRE ricontrollato su Normattiva prima di essere mostrato; la copia vecchia
 # resta solo come ultima risorsa se Normattiva non risponde, ed e' dichiarata tale.
 # ARTICOLO_FRESCO_ORE=0 => sempre in diretta (nessuna copia).
+log = logging.getLogger("norma-express")
 FRESCO_RICERCA = float(os.environ.get("ARTICOLO_FRESCO_ORE", "24")) * 3600
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
@@ -46,6 +50,19 @@ app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"],
 )
 app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+
+@app.middleware("http")
+async def tempi(request: Request, call_next):
+    """Server-Timing: il tempo di ogni risposta e' visibile nel browser (DevTools >
+    Network) e con curl, cosi' la lentezza si misura invece di supporla."""
+    t = time.perf_counter()
+    resp = await call_next(request)
+    ms = (time.perf_counter() - t) * 1000
+    resp.headers["Server-Timing"] = f"app;dur={ms:.0f}"
+    if request.url.path.startswith("/api/") and ms > 3000:
+        log.warning("lento: %s %.0f ms", request.url.path, ms)
+    return resp
 
 
 class Query(BaseModel):
@@ -206,6 +223,45 @@ def _indice_payload(law):
     return dict(hit["data"], verificato_il=_iso(hit["fetched_at"]))
 
 
+def _pagina_articolo(ref) -> Optional[str]:
+    """/codice-civile/art-2043 per un riferimento che ha una pagina server-rendered."""
+    slug, art = catalogo.slug_di(ref), catalogo.norm_articolo(ref.articolo or "")
+    if slug and art and catalogo.atto_da_slug(slug):
+        return catalogo.path_articolo(slug, art)
+    return None
+
+
+def _collega_indice(idx: dict, law) -> dict:
+    """Voci dell'indice con il link vero alla pagina dell'articolo e, per gli atti del
+    registro, la query giusta.
+
+    TRAPPOLA: la query costruita da `_parse_index` per i codici e' "art 3 regio decreto
+    1398/1930", che perde l'allegato e apre l'art. 3 del DECRETO di approvazione, non del
+    codice. Per gli atti del registro si usa `atto.query()` ("art 3 codice penale")."""
+    slug = catalogo.slug_di(replace(law, articolo=None, vigenza=None))
+    atto = catalogo.atto_da_slug(slug) if slug else None
+    if not atto:
+        return idx
+    groups = []
+    for g in idx.get("groups", []):
+        voci = []
+        for a in g.get("articles", []):
+            n = catalogo.norm_articolo(a.get("num", ""))
+            voci.append(dict(a, q=atto.query(a["num"]) if n else a.get("q"),
+                             url=catalogo.path_articolo(slug, n) if n else None))
+        groups.append(dict(g, articles=voci))
+    return dict(idx, groups=groups, page_url=f"/{slug}")
+
+
+def _condivisibile(q: Query, page_url, ref) -> Optional[str]:
+    """URL da mettere nella barra del browser al posto di ?q=. Solo se la ricerca e'
+    un puro riferimento (o dal form strutturato) e senza data storica: altrimenti
+    ricaricando si perderebbero le parole della richiesta o la data."""
+    if not page_url or getattr(ref, "vigenza", None):
+        return None
+    return page_url if (q.tipo or pagine.solo_riferimento(q.query or "")) else None
+
+
 @app.post("/api/articolo")
 def articolo(q: Query):
     """Articolo preciso, OPPURE indice della legge se la ricerca e' per parole chiave."""
@@ -215,16 +271,21 @@ def articolo(q: Query):
 
     # 1) Riferimento con articolo -> il testo dell'articolo
     if ref and ref.articolo:
+        article = _articolo_payload(ref)
+        page_url = _pagina_articolo(ref) if article.get("ok") else None
         return {"ok": True, "mode": "article", "label": label,
-                "reference_found": True, "article": _articolo_payload(ref)}
+                "reference_found": True, "article": article, "page_url": page_url,
+                "url_condivisibile": _condivisibile(q, page_url, ref)}
 
     # 2) Legge senza articolo, o parola chiave -> INDICE / voci della legge
     law = ref or resolve_law(q.query or label)
     if law:
         idx = _indice_payload(law)
         if idx:
+            idx = _collega_indice(idx, law)
             return {"ok": True, "mode": "index", "label": idx["label"],
-                    "reference_found": True, "index": idx}
+                    "reference_found": True, "index": idx, "page_url": idx.get("page_url"),
+                    "url_condivisibile": _condivisibile(q, idx.get("page_url"), law)}
 
     # 3) Nessuna legge individuata -> solo ricerca web (interpretazione/giurisprudenza)
     return {"ok": True, "mode": "none", "label": label,
@@ -359,6 +420,10 @@ if FRONTEND.exists():
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon():
         return FileResponse(str(FRONTEND / "favicon.svg"), media_type="image/svg+xml")
+
+    # Indice dell'atto (/codice-civile): percorso generico, va registrato PER ULTIMO.
+    app.add_api_route("/{atto_slug}", pagine.pagina_indice, methods=["GET"],
+                      response_class=HTMLResponse, include_in_schema=False)
 
 
 if __name__ == "__main__":

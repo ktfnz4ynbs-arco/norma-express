@@ -170,6 +170,11 @@ async function runSearch(payload, iniziale) {
       renderArticle(art.article);
     }
     document.title = art.label ? `${art.label} — Norma Express` : BASE_TITLE;
+    // Ricerca di puro riferimento ("art 2043 cc"): l'URL diventa quello della pagina
+    // dell'articolo, condivisibile e con il testo gia' nell'HTML. Non in embed.
+    if (art.url_condivisibile && !document.body.classList.contains("embed")) {
+      try { history.replaceState(null, "", art.url_condivisibile); } catch (_) {}
+    }
     await mostraRisultati(payload, art, true, fontiPromise, seq);
   } catch (err) {
     if (seq === searchSeq) {
@@ -391,6 +396,15 @@ function renderArticle(a) {
     up.classList.add("hidden");
   }
 
+  // Il QUANDO e' nella riga "Fonte · verificato il" (provenienza); qui il valore legale.
+  const fonte = $("#art-fonte");
+  if (fonte) {
+    if (a.ok && a.text) {
+      fonte.textContent = "Fa fede la pubblicazione nella Gazzetta Ufficiale.";
+      fonte.classList.remove("hidden");
+    } else fonte.classList.add("hidden");
+  }
+
   const link = $("#art-link");
   if (a.permalink) { link.href = a.permalink; link.classList.remove("hidden"); }
   else link.classList.add("hidden");
@@ -434,8 +448,11 @@ function renderIndex(idx) {
     `${idx.act_title || "Indice della legge"} · ${idx.total} articoli`;
 
   const groups = (idx.groups || []).map((g) => {
-    const chips = g.articles.map((a) =>
-      `<button type="button" class="voce" data-q="${esc(a.q)}">Art. ${esc(a.num)}</button>`
+    // Link veri quando l'atto ha pagine (seguibili, apribili in una nuova scheda);
+    // il clic normale resta nella ricerca, senza ricaricare la pagina.
+    const chips = g.articles.map((a) => a.url
+      ? `<a class="voce" href="${esc(a.url)}" data-q="${esc(a.q)}">Art. ${esc(a.num)}</a>`
+      : `<button type="button" class="voce" data-q="${esc(a.q)}">Art. ${esc(a.num)}</button>`
     ).join("");
     const head = g.partition
       ? `<p class="index-part">${esc(g.partition)}</p>` : "";
@@ -449,7 +466,9 @@ function renderIndex(idx) {
 
   // click su una voce -> apre quell'articolo
   $("#index-body").querySelectorAll(".voce").forEach((b) => {
-    b.addEventListener("click", () => {
+    b.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button === 1) return;  // nuova scheda
+      ev.preventDefault();
       const q = b.dataset.q;
       $("#q").value = q;
       // torna alla modalità libera e cerca

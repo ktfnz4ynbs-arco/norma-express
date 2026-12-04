@@ -2,6 +2,7 @@
 Pagine server-rendered (SEO) — fase 1 di docs/design-pagine-articolo.md.
 
   GET /{atto}/art-{numero}     pagina articolo: testo Normattiva gia' nell'HTML
+  GET /{atto}                  indice dell'atto: snodo dei link interni (fase 2)
   GET /sitemap.xml             sitemap index
   GET /sitemaps/home.xml       la home
   GET /sitemaps/{atto}.xml     articoli dell'atto (dall'indice Normattiva, in cache)
@@ -17,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -26,9 +27,11 @@ from xml.sax.saxutils import escape as xml_escape
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
 
 import cache
 import catalogo
+import lawref
 import normattiva
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
@@ -62,14 +65,55 @@ def render(request: Request, status: int = 200, robots: str = "index, follow",
            canonical_path: str = "/", **ctx) -> HTMLResponse:
     b = base_url(request)
     html = _env.get_template("index.html").render(
-        BASE_URL=b, ROBOTS=robots, CANONICAL=b + canonical_path, **ctx)
+        BASE_URL=b, ROBOTS=robots, CANONICAL=b + canonical_path,
+        ATTI=[a for a in catalogo.CATALOGO.values() if a.in_sitemap], **ctx)
     return HTMLResponse(html, status_code=status)
 
 
-def render_home(request: Request) -> HTMLResponse:
+# Parole che possono stare in una ricerca "di solo riferimento" (art 2043 cc).
+# Se ne resta un'altra (licenziamento, risarcimento...) la ricerca ha un contenuto
+# proprio: si resta nella SPA, che usa quelle parole per le fonti.
+_PAROLE_RIF = set("""art art. artt articolo articoli comma n n. nr numero del dello della dei
+delle di e al codice civile penale procedura c.c. cc c.p. cp c.p.c. cpc c.p.p. cpp cod
+cod. civ civ. pen pen. proc proc. legge l l. decreto legislativo dlgs d.lgs d.lgs. lgs
+decreto-legge dl d.l. dpr d.p.r. regio r.d. rd costituzione cost cost. testo unico t.u.
+""".split()) | set(catalogo.LATINI)
+
+
+def solo_riferimento(q: str) -> bool:
+    for t in re.findall(r"[^\s,;/()]+", (q or "").lower()):
+        if t in _PAROLE_RIF or re.fullmatch(r"\d+[a-z]{0,3}\.?|\d+[-/]\d+", t):
+            continue
+        if re.fullmatch(r"\d+-(?:" + "|".join(catalogo.LATINI) + ")", t):
+            continue
+        return False
+    return True
+
+
+def pagina_per_query(q: str) -> Optional[str]:
+    """'art 2043 cc' -> '/codice-civile/art-2043' (solo per ricerche di puro riferimento,
+    senza data storica). Nessuna rete: parsing locale."""
+    if not q or not solo_riferimento(q):
+        return None
+    ref = lawref.parse(q)
+    if not ref or not ref.articolo or ref.vigenza:
+        return None
+    slug, art = catalogo.slug_di(ref), catalogo.norm_articolo(ref.articolo)
+    if not slug or not art or not catalogo.atto_da_slug(slug):
+        return None
+    return catalogo.path_articolo(slug, art)
+
+
+def render_home(request: Request):
+    # /?q=art 2043 cc -> 302 alla pagina dell'articolo: un link condiviso apre la
+    # pagina con il testo gia' nell'HTML. 302 (non 301): e' una ricerca, non un indirizzo.
+    p = request.query_params
+    if p.get("q") and not p.get("embed"):
+        dest = pagina_per_query(p["q"])
+        if dest:
+            return RedirectResponse(dest, status_code=302)
     # Le pagine di ricerca (?q=) e l'incorporamento (?embed=1) non vanno indicizzate:
     # sono risultati dinamici, duplicati della home per Google.
-    p = request.query_params
     robots = "noindex, follow" if (p.get("q") or p.get("embed")) else "index, follow"
     return render(request, robots=robots)
 
@@ -91,20 +135,36 @@ def _fetch_articolo(ref):
     return f
 
 
-def _fetch_indice(atto: catalogo.Atto):
+def _fetch_indice(ref):
+    """Indice completo: partizioni con i loro articoli (numeri normalizzati)."""
     def f():
-        idx = normattiva.fetch_index(atto.ref)
+        idx = normattiva.fetch_index(ref)
         if not idx.ok:
             return (cache.UNAVAILABLE if idx.network_error else cache.NOTFOUND), None
-        nums, seen = [], set()
+        groups, nums, seen = [], [], set()
         for g in idx.groups:
+            arts = []
             for voce in g.get("articles", []):
                 n = catalogo.norm_articolo(voce.get("num", ""))
                 if n and n not in seen:
                     seen.add(n)
                     nums.append(n)
-        return cache.OK, {"nums": nums, "act_title": idx.act_title}
+                    arts.append(n)
+            if arts:
+                groups.append({"partition": g.get("partition", ""), "nums": arts})
+        return cache.OK, {"nums": nums, "groups": groups, "act_title": idx.act_title,
+                          "permalink": idx.permalink}
     return f
+
+
+def indice_atto(atto: catalogo.Atto, attendi: bool = True) -> Optional[dict]:
+    """Indice dell'atto dalla cache. attendi=False: solo se gia' presente (e intanto
+    lo si scarica in background), per non rallentare la pagina articolo."""
+    chiave = f"indice:{atto.slug}"
+    if not attendi:
+        return cache.store().peek(chiave, "indice", atto.slug, _fetch_indice(atto.ref))
+    hit = cache.store().get(chiave, "indice", atto.slug, _fetch_indice(atto.ref))
+    return hit["data"] if hit["status"] == cache.OK else None
 
 
 # --------------------------------------------------------- testi della pagina
@@ -117,17 +177,42 @@ _TESTO_RUB = re.compile(r"^\s*art(?:icolo)?\.?\s*\d+(?:[\s-]*(?:" + _LAT + r"))?
                         r"\(([^()]{3,160})\)", re.I)
 
 
-def rubrica(heading: str, text: str = "") -> str:
+_RIGA_ART = re.compile(r"^\s*art(?:icolo)?\.?\s*\d+(?:[\s-]*(?:" + _LAT + r"))?\s*\.?\s*$", re.I)
+
+
+def _riga_rubrica(text: str) -> str:
+    """Rubrica SENZA parentesi sulla riga dopo "Art. N" (es. 416-bis c.p.:
+    "Art. 416-bis.\nAssociazioni di tipo mafioso anche straniere\nChiunque...").
+
+    Si accetta solo una riga con la FORMA di un titolo: breve, senza punteggiatura
+    finale di periodo, che non inizia con un numero di comma, seguita da altro testo.
+    Nel dubbio nessuna rubrica: un title piu' povero e' meglio di uno sbagliato."""
+    righe = [r.strip() for r in (text or "").split("\n") if r.strip()]
+    if len(righe) < 3 or not _RIGA_ART.match(righe[0]):
+        return ""
+    r = righe[1]
+    if (len(r) > 100 or len(r.split()) > 14 or r[-1] in ".;:,"
+            or not r[0].isupper() or "((" in r or re.match(r"^\d", r)):
+        return ""
+    return re.sub(r"\s+", " ", r)
+
+
+def rubrica(heading: str, text: str = "", riga: bool = True) -> str:
     """'Art. 2043 — (Risarcimento per fatto illecito)' -> 'Risarcimento per fatto illecito'.
 
-    Per molti articoli Normattiva mette in intestazione solo "Art. 2043" e la rubrica
-    sta in apertura del testo: "Art. 2043. (Risarcimento per fatto illecito). Qualunque..."
-    In quel caso si prende da li', ma SOLO se e' tra parentesi (forma certa)."""
+    Ordine: 1) intestazione Normattiva; 2) "(Rubrica)" tra parentesi in apertura del
+    testo; 3) riga-titolo senza parentesi (riga=False per gli atti che non hanno
+    rubriche ufficiali, come la Costituzione: li' non si inventa niente)."""
     r = re.sub(r"\s+", " ", _HEAD_ART.sub("", heading or "")).strip(" ()[]—–-.:")
     if r:
         return r
-    m = _TESTO_RUB.match(text or "")
-    return re.sub(r"\s+", " ", m.group(1)).strip(" .") if m else ""
+    # "((...))" = marcatori Normattiva delle parti modificate: per RICONOSCERE la
+    # rubrica si tolgono (il testo mostrato resta com'e').
+    text = re.sub(r"\(\(|\)\)", "", text or "")
+    m = _TESTO_RUB.match(text)
+    if m:
+        return re.sub(r"\s+", " ", m.group(1)).strip(" .")
+    return _riga_rubrica(text) if riga else ""
 
 
 def _taglia(s: str, n: int) -> str:
@@ -141,12 +226,123 @@ def _data_it(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%d/%m/%Y")
 
 
+# ------------------------------------------------------------ rinvii interni
+# "art. 2059" nel testo del c.c. -> link a /codice-civile/art-2059. Regola: meglio un
+# rinvio mancato che uno sbagliato. Si collega SOLO se
+#   - il numero esiste nell'indice dell'atto (nessun link a pagine inesistenti);
+#   - subito dopo non si nomina un ALTRO atto ("art. 7 della legge 241/1990");
+#   - subito prima non c'e' un atto ("legge 689/1981, art. 3");
+#   - non e' l'articolo stesso.
+# "artt." e "articoli" (elenchi) non si toccano.
+_RINVIO = re.compile(r"\b(art(?:icolo|\.)\s*)(\d{1,4})(?:[\s-]?(" + _LAT + r"))?\b", re.I)
+_PRE_COMMA = (r"^[\s,]*(?:(?:\w+\s+comma|comma\s+\S+?|n(?:umero|\.)\s*\d+\)?|"
+              r"lettera\s+\w\)?|numero\s+\d+)[\s,]*)*")
+# Sigla di un atto SUBITO dopo il numero ("art. 5 l. 241/1990", "art. 3 d.lgs. 196/2003").
+# Le forme "del/della ..." le valuta _rinvio_esterno sull'intera proposizione.
+_ALTRO_ATTO = re.compile(_PRE_COMMA + r"(?:d\.\s?lgs|d\.\s?l\.|d\.\s?p\.\s?r|l\.\s|legge\b|"
+                         r"decreto\b|r\.\s?d\.|t\.\s?u\.|reg\.|(c\.\s?p\.\s?[cp]\.?|c\.\s?[cp]\.))",
+                         re.I)
+_STESSO_ATTO = re.compile(_PRE_COMMA + r"(?:del\s+presente\s+codice|di\s+questo\s+codice|"
+                          r"della\s+presente\s+legge|del\s+presente\s+decreto|"
+                          r"della\s+(?:presente\s+)?costituzione)", re.I)
+_ATTO_PRIMA = re.compile(r"(?:\bn\.\s*\d+\s*,?|\b(?:legge|decreto|d\.\s?lgs\.?|d\.\s?l\.|"
+                         r"d\.\s?p\.\s?r\.|r\.\s?d\.|codice|cod\.)[^.;:]{0,40})\s*$", re.I)
+
+
+_NOTE = re.compile(r"\n\s*-{5,}\s*\n")
+# Un atto nominato nella proposizione che segue il rinvio ("..., commi 3-bis e 3-quater,
+# del codice di procedura penale"): se non e' l'atto della pagina, il rinvio e' esterno.
+_ATTO_NOMINATO = re.compile(
+    r"\b(?:del|della|dello|dei|delle|dal|dalla|nel|nella)\s+"
+    r"((?:presente\s+)?(?:codice(?:\s+(?:di\s+procedura\s+)?(?:civile|penale))?|legge|decreto|"
+    r"testo\s+unico|regolamento|costituzione|disposizioni)|d\.\s?lgs|d\.\s?l\.|d\.\s?p\.\s?r|r\.\s?d"
+    r"|c\.\s?p\.\s?[cp]\.?|c\.\s?[cp]\.)", re.I)
+_PROPRI = {"codice-civile": ("presente codice", "codice civile", "c.c.", "c. c."),
+           "codice-penale": ("presente codice", "codice penale", "c.p.", "c. p."),
+           "codice-procedura-civile": ("presente codice", "codice di procedura civile", "c.p.c."),
+           "codice-procedura-penale": ("presente codice", "codice di procedura penale", "c.p.p."),
+           "costituzione": ("costituzione", "presente costituzione")}
+
+
+def _rinvio_esterno(dopo: str, atto: catalogo.Atto) -> bool:
+    """True se la proposizione dopo il numero nomina un ALTRO atto."""
+    # fine della proposizione: ";", fine frase (". Il contratto...") o un altro rinvio
+    stop = re.search(r";|\.\s+[A-ZÀ-Ý]|\b[Aa]rt(?:icol[oi]|t?\.)", dopo)
+    prop = dopo[:stop.start()] if stop else dopo
+    m = _ATTO_NOMINATO.search(prop)
+    if not m:
+        return False
+    nome = re.sub(r"\s+", " ", m.group(1).lower()).rstrip(".")
+    return not any(nome == p.rstrip(".") or nome == p for p in _PROPRI.get(atto.slug, ()))
+
+
+def testo_con_rinvii(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Markup:
+    """Solo nel CORPO dell'articolo. Dopo la riga di trattini Normattiva mette le note
+    "AGGIORNAMENTO (n)": li' "art. 7" e' un articolo dell'atto MODIFICATIVO
+    ("La L. 646/1982 ha disposto (con l'art. 7 ...)"), non di questo. Bug trovato
+    sul testo reale dell'art. 416-bis c.p. prima del rilascio."""
+    testo = testo or ""
+    note = _NOTE.search(testo)
+    corpo, coda = (testo[:note.start()], testo[note.start():]) if note else (testo, "")
+    return Markup("").join([_collega(corpo, atto, art, nums), escape(coda)])
+
+
+def _collega(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Markup:
+    out, pos = [], 0
+    for m in _RINVIO.finditer(testo):
+        n = catalogo.norm_articolo(m.group(2) + (f"-{m.group(3).lower()}" if m.group(3) else ""))
+        dopo, prima = testo[m.end():m.end() + 70], testo[max(0, m.start() - 50):m.start()]
+        if _rinvio_esterno(testo[m.end():m.end() + 120], atto):
+            continue
+        stesso = bool(_STESSO_ATTO.match(dopo))
+        sigla = _ALTRO_ATTO.match(dopo)
+        sigla_esterna = bool(sigla) and not (
+            sigla.group(1) and re.sub(r"\s", "", sigla.group(1).lower()).rstrip(".") ==
+            atto.abbr.replace(" ", "").lower().rstrip("."))
+        if (not n or n == art or n not in nums or _ATTO_PRIMA.search(prima)
+                or re.search(r"\bcon\s+l['’]?\s*$", prima, re.I)
+                or (sigla_esterna and not stesso)):
+            continue
+        if stesso and "costituzione" in dopo[:60].lower() and atto.slug != "costituzione":
+            continue
+        out.append(escape(testo[pos:m.start()]))
+        out.append(Markup('<a class="rinvio" href="{}">{}</a>').format(
+            catalogo.path_articolo(atto.slug, n), testo[m.start():m.end()]))
+        pos = m.end()
+    out.append(escape(testo[pos:]))
+    return Markup("").join(out)
+
+
+def navigazione(atto: catalogo.Atto, art: str, idx: Optional[dict]) -> dict:
+    """Partizione (breadcrumb) e articolo precedente/successivo, dall'indice in cache."""
+    if not idx:
+        return {}
+    nums = idx.get("nums", [])
+    nav = {"indice": f"/{atto.slug}"}
+    if art in nums:
+        i = nums.index(art)
+        if i > 0:
+            nav["prec"] = nums[i - 1]
+        if i + 1 < len(nums):
+            nav["succ"] = nums[i + 1]
+    for gi, g in enumerate(idx.get("groups", [])):
+        if art in g.get("nums", []) and g.get("partition"):
+            nav["partizione"] = g["partition"]
+            nav["partizione_url"] = f"/{atto.slug}#p{gi}"
+            break
+    return nav
+
+
 def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
-                    fetched_at: float) -> dict:
-    rub = rubrica(a.get("article_heading", ""), a.get("text", ""))
+                    fetched_at: float, idx: Optional[dict] = None) -> dict:
+    rub = rubrica(a.get("article_heading", ""), a.get("text", ""),
+                  riga=atto.slug != "costituzione")
     nome_art = f"Art. {art} {atto.abbr}"
     h1 = f"Art. {art} {atto.nome}" + (f" — {rub}" if rub else "")
-    title = nome_art + (f" — {_taglia(rub, 58 - len(nome_art))}" if rub else "")
+    # Senza rubrica (Costituzione, articoli senza titolo): nome completo dell'atto e
+    # "testo vigente", che e' cio' che la pagina garantisce. Mai una rubrica inventata.
+    title = (nome_art + f" — {_taglia(rub, 58 - len(nome_art))}") if rub else \
+        f"Art. {art} {atto.nome} — testo vigente"
     meta = []
     if a.get("act_title"):
         meta.append(("Atto", a["act_title"]))
@@ -156,27 +352,40 @@ def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
         meta.append(("Versioni dell'articolo", f"{a['versions']} (vigente: ultima)"))
     query = atto.query(art)
     ref = atto.ref_articolo(art)
-    jsonld = {
-        "@context": "https://schema.org", "@type": "Legislation",
+    nav = navigazione(atto, art, idx)
+    base = url.split(catalogo.path_articolo(atto.slug, art))[0]
+    legislation = {
+        "@type": "Legislation",
         "name": h1, "url": url, "inLanguage": "it-IT",
         "legislationIdentifier": ref.urn(),
         "legislationJurisdiction": "IT",
         "legislationLegalForce": "https://schema.org/" +
                                  ("NotInForce" if a.get("abrogato") else "InForce"),
-        "isPartOf": {"@type": "Legislation", "name": atto.nome},
+        "isPartOf": {"@type": "Legislation", "name": atto.nome, "url": f"{base}/{atto.slug}"},
         "sameAs": a.get("permalink") or None,
     }
+    briciole = [("Norma Express", base + "/"), (atto.nome, f"{base}/{atto.slug}"),
+                (f"Art. {art}", url)]
+    breadcrumb = {"@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i + 1, "name": n, "item": u}
+        for i, (n, u) in enumerate(briciole)]}
     article = {k: a.get(k) for k in (
         "ok", "query_label", "act_title", "article_heading", "text", "in_force_from",
         "permalink", "updates", "error", "abrogato", "versions", "vigenza")}
+    article["page_url"] = catalogo.path_articolo(atto.slug, art)
+    article["estratto_il"] = _data_it(fetched_at)
     return {
         "title": f"{title} | Norma Express",
         "title_og": title,
         "description": _taglia(("Articolo abrogato. " if a.get("abrogato") else "") +
                                (a.get("text") or ""), 155),
-        "h1": h1, "atto_nome": atto.nome, "articolo": art, "query": query,
-        "a": a, "meta": meta, "data_estrazione": _data_it(fetched_at),
-        "jsonld": {k: v for k, v in jsonld.items() if v is not None},
+        "h1": h1, "atto_nome": atto.nome, "atto_slug": atto.slug, "articolo": art,
+        "query": query, "a": a, "meta": meta, "data_estrazione": _data_it(fetched_at),
+        "testo_html": testo_con_rinvii(a.get("text") or "", atto, art,
+                                       set((idx or {}).get("nums", []))),
+        "nav": nav,
+        "jsonld": {"@context": "https://schema.org", "@graph": [
+            {k: v for k, v in legislation.items() if v is not None}, breadcrumb]},
         "iniziale": {"payload": {"query": query},
                      "art": {"ok": True, "mode": "article", "label": nome_art,
                              "reference_found": True, "article": article}},
@@ -197,6 +406,7 @@ def pagina_articolo(atto_slug: str, num: str, request: Request):
     atto = catalogo.atto_da_slug(slug)
     hit = cache.store().get(f"art:{slug}:{art}", f"art:{slug}", art,
                             _fetch_articolo(atto.ref_articolo(art)))
+    idx = indice_atto(atto, attendi=False) if hit["status"] == cache.OK else None
     if hit["status"] == cache.NOTFOUND:
         return _errore(request, 404, f"L'articolo {art} non risulta in {atto.nome} su "
                                      "Normattiva. Controlla il numero o cerca qui sopra.")
@@ -205,12 +415,66 @@ def pagina_articolo(atto_slug: str, num: str, request: Request):
                                      "Riprova tra qualche minuto.")
 
     etag = '"' + hashlib.sha256(
-        (repr(hit["changed_at"]) + _TPL_HASH + base_url(request)).encode()).hexdigest()[:20] + '"'
+        (repr(hit["changed_at"]) + _TPL_HASH + base_url(request) +
+         repr(len((idx or {}).get("nums", [])))).encode()).hexdigest()[:20] + '"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": CACHE_HDR})
 
-    ctx = contesto_pagina(atto, art, hit["data"], base_url(request) + path, hit["fetched_at"])
+    ctx = contesto_pagina(atto, art, hit["data"], base_url(request) + path, hit["fetched_at"],
+                          idx)
     r = render(request, canonical_path=path, pagina=ctx)
+    r.headers["ETag"] = etag
+    r.headers["Cache-Control"] = CACHE_HDR
+    return r
+
+
+def pagina_indice(atto_slug: str, request: Request):
+    """/{atto}: indice dell'atto con link veri a ogni articolo (snodo dei link interni).
+
+    Registrata da app.py DOPO robots.txt/favicon.ico: /{qualcosa} e' un percorso
+    molto generico."""
+    slug = catalogo.canonico(atto_slug)
+    if not slug:
+        return _errore(request, 404, "Pagina non trovata. Cerca un articolo qui sopra.")
+    if f"/{slug}" != request.url.path:
+        return RedirectResponse(f"/{slug}", status_code=301)
+    atto = catalogo.atto_da_slug(slug)
+    chiave = f"indice:{slug}"
+    hit = cache.store().get(chiave, "indice", slug, _fetch_indice(atto.ref))
+    if hit["status"] == cache.NOTFOUND:
+        return _errore(request, 404, f"Indice di {atto.nome} non disponibile su Normattiva.")
+    if hit["status"] != cache.OK:
+        return _errore(request, 503, "Normattiva non risponde in questo momento. "
+                                     "Riprova tra qualche minuto.")
+    d = hit["data"]
+    b = base_url(request)
+    etag = '"' + hashlib.sha256((repr(hit["changed_at"]) + _TPL_HASH + b)
+                                .encode()).hexdigest()[:20] + '"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": CACHE_HDR})
+    tot = len(d.get("nums", []))
+    gruppi = [{"id": f"p{i}", "partizione": g["partition"],
+               "voci": [(n, catalogo.path_articolo(slug, n)) for n in g["nums"]]}
+              for i, g in enumerate(d.get("groups", []))]
+    url = f"{b}/{slug}"
+    ctx = {
+        "title": f"{atto.nome}: indice degli articoli | Norma Express",
+        "title_og": f"{atto.nome}: indice degli articoli",
+        "description": _taglia(f"{atto.nome}: indice dei {tot} articoli, con il testo vigente "
+                               "di ciascuno tratto da Normattiva, l'interpretazione e la "
+                               "giurisprudenza con fonti verificabili.", 155),
+        "h1": f"{atto.nome} — indice degli articoli", "atto_nome": atto.nome,
+        "act_title": d.get("act_title", ""), "permalink": d.get("permalink", ""),
+        "totale": tot, "gruppi": gruppi, "data_estrazione": _data_it(hit["fetched_at"]),
+        "jsonld": {"@context": "https://schema.org", "@graph": [
+            {"@type": "Legislation", "name": atto.nome, "url": url, "inLanguage": "it-IT",
+             "legislationIdentifier": atto.ref.urn(), "legislationJurisdiction": "IT",
+             **({"sameAs": d["permalink"]} if d.get("permalink") else {})},
+            {"@type": "BreadcrumbList", "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Norma Express", "item": b + "/"},
+                {"@type": "ListItem", "position": 2, "name": atto.nome, "item": url}]}]},
+    }
+    r = render(request, canonical_path=f"/{slug}", indice=ctx)
     r.headers["ETag"] = etag
     r.headers["Cache-Control"] = CACHE_HDR
     return r
@@ -244,7 +508,7 @@ def sitemap_atto(nome: str, request: Request):
         return Response("Not found", status_code=404)
 
     st = cache.store()
-    idx = st.get(f"idx:{nome}", "idx", nome, _fetch_indice(atto))
+    idx = st.get(f"indice:{nome}", "indice", nome, _fetch_indice(atto.ref))
     in_cache = {r["sotto"]: r["changed_at"] for r in st.gruppo(f"art:{nome}")}
     if idx["status"] != cache.OK and not in_cache:
         if idx["status"] == cache.UNAVAILABLE:
@@ -253,7 +517,7 @@ def sitemap_atto(nome: str, request: Request):
     nums = list((idx["data"] or {}).get("nums", [])) if idx["status"] == cache.OK else []
     nums += [n for n in in_cache if n not in set(nums)]
 
-    righe = []
+    righe = [f"  <url><loc>{b}/{nome}</loc></url>\n"]
     for n in nums:
         loc = f"{b}{catalogo.path_articolo(nome, n)}"
         lm = in_cache.get(n)

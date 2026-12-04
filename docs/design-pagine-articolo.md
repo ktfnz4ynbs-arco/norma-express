@@ -247,7 +247,7 @@ qui Normattiva non è raggiungibile). Casi:
 | Fase | Contenuto | Esito verificabile |
 |---|---|---|
 | **1 — MVP** | `catalogo.py` (4 codici + Costituzione), `cache.py`, route articolo, template, stati 200/301/404/503, sitemap per atto, test | `/codice-civile/art-2043` risponde 200 con testo nell'HTML; Search Console accetta le sitemap |
-| **2 — Rete interna** | pagine indice, sezione home "Codici e testi unici", breadcrumb, prec/succ, rinvii interni, JSON-LD, integrazione SPA (§8) | ogni articolo a 2 clic dalla home; nessun link orfano |
+| **2 — Rete interna** ✅ (2026-12-03) | pagine indice, sezione home "Codici e testi unici", breadcrumb, prec/succ, rinvii interni, JSON-LD, integrazione SPA (§8) | ogni articolo a 2 clic dalla home; nessun link orfano |
 | **3 — Scala** | tutti gli atti di `KNOWN_LAWS`, `warm.py`, "citato da" | copertura sitemap ≈ catalogo |
 
 **Metriche** (Search Console, a 8–12 settimane dalla fase 1): pagine indicizzate /

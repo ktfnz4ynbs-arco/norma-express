@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import unquote
 
+import html as _html
+
 import requests
 from bs4 import BeautifulSoup
 
@@ -77,8 +79,8 @@ def _clean(node) -> str:
 ORDINALI = {"bis": 2, "ter": 3, "quater": 4, "quinquies": 5, "sexies": 6, "septies": 7,
             "octies": 8, "novies": 9, "nonies": 9, "decies": 10, "undecies": 11,
             "duodecies": 12, "terdecies": 13, "quaterdecies": 14, "quinquiesdecies": 15,
-            "sexiesdecies": 16, "septiesdecies": 17, "octiesdecies": 18, "duodevicies": 18,
-            "novesdecies": 19, "undevicies": 19, "vicies": 20}
+            "sexiesdecies": 16, "quindecies": 15, "sexdecies": 16, "septiesdecies": 17, "octiesdecies": 18, "duodevicies": 18,
+            "novesdecies": 19, "noviesdecies": 19, "undevicies": 19, "vicies": 20}
 
 
 def _split_articolo(articolo: str):
@@ -202,13 +204,12 @@ def _parse_article(html: str) -> tuple[str, str, str]:
 
 
 def _parse_updates(page_html: str, articolo: Optional[str]) -> list:
-    """Estrae le note di aggiornamento visibili nella pagina dell'atto."""
-    updates = []
-    for m in re.finditer(r"aggiornament[oi][^<]{0,120}", page_html, re.I):
-        s = re.sub(r"\s+", " ", m.group(0)).strip()
-        if s and s.lower() != "aggiornamenti all'articolo" and s not in updates:
-            updates.append(s)
-    return updates[:5]
+    """Non estrae piu' nulla: cercava "aggiornamento" nell'HTML GREZZO e restituiva
+    frammenti di attributi e URL ("AggiornamentiAllArticolo?art.data..."), mostrati
+    all'utente come "Aggiornamenti" (contenuto illeggibile, vincolo violato). Le note
+    di aggiornamento VERE sono gia' nel testo dell'articolo, complete, dopo la riga
+    di trattini ("AGGIORNAMENTO (n)"). Il campo resta per compatibilita' dell'API."""
+    return []
 
 
 def fetch_article(ref: LawRef) -> ArticleResult:
@@ -336,9 +337,13 @@ def _parse_index(html: str, ref: "lawref.LawRef") -> list:
     """Estrae l'albero: partizioni (Titoli/Capi) e articoli con la query per aprirli."""
     # heading = div di sola partizione (testo + <br>), non inghiotte l'header pagina
     heading_re = r"<div[^>]*>([^<][^>]*?(?:<br\s*/?>[^<]*)*)</div></span></div></li>"
-    art_re = (r"showArticle\('(?:/atto/caricaArticolo\?[^']+)',\s*this\);\""
+    art_re = (r"showArticle\('(/atto/caricaArticolo\?[^']+)',\s*this\);\""
               r"\s*class=\"numero_articolo\"[^>]*>([^<]+)</a>")
     combined = re.compile(heading_re + "|" + art_re, re.S)
+    # Codici = allegati di un R.D.: la stessa pagina elenca il corpo del decreto
+    # (flagTipoArticolo=0) e gli allegati (1, 2, ...). Si tengono SOLO gli articoli
+    # dell'allegato giusto, altrimenti l'indice del c.c. sono i 2 articoli del R.D.
+    flag = ref.flag_allegato() if getattr(ref, "allegato", None) else None
 
     short = ref.short()
     groups, seen = [], set()
@@ -356,12 +361,23 @@ def _parse_index(html: str, ref: "lawref.LawRef") -> list:
                     groups.append(current)
                 current = {"partition": lab, "articles": []}
         else:
-            num = re.sub(r"\s+", " ", m.group(2)).strip()
-            if re.match(r"^\d", num) and "agg" not in num.lower() and "orig" not in num.lower():
-                if num in seen:
+            link = _html.unescape(m.group(2))
+            if flag is not None:
+                fm = re.search(r"flagTipoArticolo=(\d+)", link)
+                if not fm or fm.group(1) != flag:
                     continue
-                seen.add(num)
-                current["articles"].append({"num": num, "q": f"art {num} {short}"})
+            # varianti puntate (416-bis.1) e numerazioni anomale (314/2): non sono
+            # articoli autonomi apribili con un riferimento "art N": fuori indice.
+            if _sotto1(link) not in (None, 10):
+                continue
+            num = re.sub(r"\s+", " ", m.group(3)).strip()
+            num = re.sub(r"^art(?:icolo)?\.?\s*", "", num, flags=re.I)
+            if not re.fullmatch(r"\d+(?: [a-z]+)?", num):
+                continue                      # "orig.", "agg.2", "314/2", ...
+            if num in seen:
+                continue
+            seen.add(num)
+            current["articles"].append({"num": num, "q": f"art {num} {short}"})
     if current["articles"]:
         groups.append(current)
     return groups

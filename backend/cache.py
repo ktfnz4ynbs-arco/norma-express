@@ -42,7 +42,9 @@ OK, NOTFOUND, UNAVAILABLE = "ok", "notfound", "unavailable"
 
 # Da incrementare quando cambia il modo di estrarre gli articoli da Normattiva.
 # v2 (2026-11-08): gli articoli bis/ter/... restituivano l'articolo base.
-VERSIONE_DATI = 2
+# v3 (2026-12-03): l'indice dei codici conteneva solo gli articoli del R.D. di
+#     approvazione (c.c.: 2 articoli invece di 3.218) -> sitemap quasi vuote.
+VERSIONE_DATI = 3
 
 
 def _data_dir() -> Path:
@@ -157,6 +159,25 @@ class Store:
             with self._inflight_lock:
                 self._inflight.pop(chiave, None)
             ev.set()
+
+    def peek(self, chiave: str, gruppo: str = "", sotto: str = "",
+             fetcher: Optional[Callable] = None) -> Optional[dict]:
+        """Solo cio' che e' gia' in cache (OK), SENZA attendere Normattiva.
+
+        Se manca o e' scaduto e c'e' un fetcher, l'aggiornamento parte in background:
+        la prossima richiesta lo trovera'. Serve ai dati accessori della pagina
+        (indice per breadcrumb e prec/succ) che non devono rallentare il testo."""
+        row = self._row(chiave)
+        fresh = row is not None and row["status"] == OK and \
+            time.time() - row["fetched_at"] < FRESH
+        if not fresh and fetcher is not None:
+            with self._inflight_lock:
+                running = chiave in self._inflight
+            if not running:
+                self._bg.submit(self._fetch, chiave, gruppo, sotto, fetcher, 3600)
+        if row is None or row["status"] != OK or not row["json"]:
+            return None
+        return json.loads(row["json"])
 
     def get(self, chiave: str, gruppo: str, sotto: str,
             fetcher: Callable[[], tuple[str, Optional[dict]]],

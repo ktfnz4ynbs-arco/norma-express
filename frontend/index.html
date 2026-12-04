@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{% if pagina %}{{ pagina.title }}{% else %}Norma Express — Testo di legge, interpretazione e giurisprudenza{% endif %}</title>
-<meta name="description" content="{% if pagina %}{{ pagina.description }}{% else %}Cerca un articolo di legge: testo vigente da Normattiva, interpretazione e giurisprudenza della Cassazione con fonti verificabili. Gratuito.{% endif %}" />
+{% set doc = pagina or indice %}<title>{% if doc %}{{ doc.title }}{% else %}Norma Express — Testo di legge, interpretazione e giurisprudenza{% endif %}</title>
+<meta name="description" content="{% if doc %}{{ doc.description }}{% else %}Cerca un articolo di legge: testo vigente da Normattiva, interpretazione e giurisprudenza della Cassazione con fonti verificabili. Gratuito.{% endif %}" />
 <meta name="robots" content="{{ ROBOTS }}" />
 <link rel="canonical" href="{{ CANONICAL }}" />
 <meta name="theme-color" content="#0e1c38" />
@@ -14,8 +14,8 @@
 <meta property="og:type" content="{{ 'article' if pagina else 'website' }}" />
 <meta property="og:locale" content="it_IT" />
 <meta property="og:site_name" content="Norma Express" />
-<meta property="og:title" content="{% if pagina %}{{ pagina.title_og }}{% else %}Norma Express — Ricerca giuridica rapida{% endif %}" />
-<meta property="og:description" content="{% if pagina %}{{ pagina.description }}{% else %}Testo vigente da Normattiva, interpretazione e giurisprudenza con fonti verificabili, in pochi secondi.{% endif %}" />
+<meta property="og:title" content="{% if doc %}{{ doc.title_og }}{% else %}Norma Express — Ricerca giuridica rapida{% endif %}" />
+<meta property="og:description" content="{% if doc %}{{ doc.description }}{% else %}Testo vigente da Normattiva, interpretazione e giurisprudenza con fonti verificabili, in pochi secondi.{% endif %}" />
 <meta property="og:url" content="{{ CANONICAL }}" />
 <meta property="og:image" content="{{ BASE_URL }}/assets/og-image.png" />
 <meta property="og:image:width" content="1200" />
@@ -23,8 +23,8 @@
 <meta property="og:image:alt" content="Norma Express: articolo, interpretazione, giurisprudenza" />
 <meta name="twitter:card" content="summary_large_image" />
 
-{% if pagina %}
-<script type="application/ld+json">{{ pagina.jsonld|tojson }}</script>
+{% if doc %}
+<script type="application/ld+json">{{ doc.jsonld|tojson }}</script>
 {% else %}
 <script type="application/ld+json">
 {
@@ -46,7 +46,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="/assets/style.css" />
 </head>
-<body{% if pagina %} class="has-results pagina-articolo"{% endif %}>
+<body{% if pagina %} class="has-results pagina-articolo"{% elif indice %} class="has-results pagina-articolo pagina-indice"{% endif %}>
 
 <div class="page">
   <!-- HERO -->
@@ -60,7 +60,7 @@
           </svg>
         </span>
         <div class="brand-text">
-          {% if pagina %}<p class="brand-title"><a href="/">Norma Express</a></p>{% else %}<h1 class="brand-title">Norma Express</h1>{% endif %}
+          {% if doc %}<p class="brand-title"><a href="/">Norma Express</a></p>{% else %}<h1 class="brand-title">Norma Express</h1>{% endif %}
           <p class="tagline">Articolo · Interpretazione · Giurisprudenza, in pochi secondi</p>
         </div>
       </header>
@@ -140,7 +140,21 @@
   <main>
     <section id="status" class="status{% if not errore %} hidden{% endif %}" aria-live="polite">{% if errore %}<span class="error-box">{{ errore }}</span>{% endif %}</section>
     {% if pagina %}
-    <nav class="breadcrumb solo-pagina" aria-label="Percorso"><a href="/">Norma Express</a><span aria-hidden="true">›</span><span>{{ pagina.atto_nome }}</span><span aria-hidden="true">›</span><span aria-current="page">Art. {{ pagina.articolo }}</span></nav>
+    <nav class="breadcrumb solo-pagina" aria-label="Percorso"><a href="/">Norma Express</a><span aria-hidden="true">›</span><a href="/{{ pagina.atto_slug }}">{{ pagina.atto_nome }}</a>{% if pagina.nav.partizione %}<span aria-hidden="true">›</span><a href="{{ pagina.nav.partizione_url }}" class="bc-part">{{ pagina.nav.partizione }}</a>{% endif %}<span aria-hidden="true">›</span><span aria-current="page">Art. {{ pagina.articolo }}</span></nav>
+    {% elif indice %}
+    <nav class="breadcrumb solo-pagina" aria-label="Percorso"><a href="/">Norma Express</a><span aria-hidden="true">›</span><span aria-current="page">{{ indice.atto_nome }}</span></nav>
+    <section class="card hub solo-pagina" aria-labelledby="hub-title">
+      <span class="badge badge-official">Indice · Normattiva</span>
+      <h1 id="hub-title">{{ indice.h1 }}</h1>
+      <p class="hub-sub">{{ indice.totale }} articoli{% if indice.act_title %} · {{ indice.act_title }}{% endif %}. Ogni articolo apre il testo vigente tratto da Normattiva.</p>
+      {% for g in indice.gruppi %}
+      <section class="hub-gruppo" id="{{ g.id }}">
+        {% if g.partizione %}<h2 class="index-part">{{ g.partizione }}</h2>{% endif %}
+        <ul class="voci">{% for n, u in g.voci %}<li><a class="voce" href="{{ u }}">Art. {{ n|replace('-', ' ') }}</a></li>{% endfor %}</ul>
+      </section>
+      {% endfor %}
+      <p class="fonte-nota">Indice tratto da Normattiva il {{ indice.data_estrazione }}.{% if indice.permalink %} <a href="{{ indice.permalink }}" target="_blank" rel="noopener">Apri l'atto su Normattiva</a>.{% endif %}</p>
+    </section>
     {% endif %}
 
     <!-- Risultati: Fonti istituzionali -->
@@ -201,18 +215,26 @@
         </header>
         {% if pagina %}
         <div id="art-meta" class="meta-row">{% for k, v in pagina.meta %}<span class="m-item">{{ k }}: <strong>{{ v }}</strong></span>{% endfor %}{% if pagina.a.abrogato %}<span class="m-item m-abrogato">⚠ Articolo abrogato</span>{% endif %}</div>
-        <div id="art-body" class="article-text">{{ pagina.a.text }}</div>
+        <div id="art-body" class="article-text">{{ pagina.testo_html }}</div>
         <div id="art-updates" class="updates{% if not pagina.a.updates %} hidden{% endif %}">{% if pagina.a.updates %}<strong>Aggiornamenti:</strong><ul>{% for u in pagina.a.updates %}<li>{{ u }}</li>{% endfor %}</ul>{% endif %}</div>
-        <p class="fonte-nota solo-pagina">Testo tratto da Normattiva il {{ pagina.data_estrazione }}. Fa fede la pubblicazione nella Gazzetta Ufficiale.</p>
+        <p id="art-fonte" class="fonte-nota">Testo tratto da Normattiva il {{ pagina.data_estrazione }}. Fa fede la pubblicazione nella Gazzetta Ufficiale.</p>
         {% else %}
         <div id="art-meta" class="meta-row"></div>
         <div id="art-body" class="article-text"></div>
         <div id="art-updates" class="updates"></div>
+        <p id="art-fonte" class="fonte-nota hidden"></p>
         {% endif %}
         <a id="art-link" class="src-link" target="_blank" rel="noopener"{% if pagina %} href="{{ pagina.a.permalink }}"{% endif %}>Apri su Normattiva
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
         </a>
         <div id="art-vigenza" class="art-vigenza"></div>
+        {% if pagina and pagina.nav %}
+        <nav class="art-nav solo-pagina" aria-label="Articoli vicini">
+          {% if pagina.nav.prec %}<a rel="prev" href="/{{ pagina.atto_slug }}/art-{{ pagina.nav.prec }}">← Art. {{ pagina.nav.prec|replace('-', ' ') }}</a>{% else %}<span></span>{% endif %}
+          <a href="{{ pagina.nav.indice }}">Indice {{ pagina.atto_nome }}</a>
+          {% if pagina.nav.succ %}<a rel="next" href="/{{ pagina.atto_slug }}/art-{{ pagina.nav.succ }}">Art. {{ pagina.nav.succ|replace('-', ' ') }} →</a>{% else %}<span></span>{% endif %}
+        </nav>
+        {% endif %}
       </article>
 
       <!-- Indice della legge (ricerca per parole chiave) -->
@@ -332,6 +354,13 @@
       <h3>Fonti gratuite e verificabili</h3>
       <p>Lo strumento usa solo fonti ad accesso libero e mostra sempre da dove arriva ogni informazione. È uno strumento informativo: non sostituisce il parere di un professionista.</p>
     </section>
+    {% if not doc %}
+    <section id="codici" class="about codici" aria-labelledby="codici-title">
+      <h2 id="codici-title">Codici e Costituzione</h2>
+      <p>Sfoglia l'indice e apri qualsiasi articolo: testo vigente tratto da Normattiva.</p>
+      <ul class="codici-lista">{% for a in ATTI %}<li><a href="/{{ a.slug }}">{{ a.nome }}</a></li>{% endfor %}</ul>
+    </section>
+    {% endif %}
   </main>
 
   <footer class="site-foot">

@@ -31,8 +31,8 @@ const formStruct = $("#form-struct");
 
 tabs.forEach((t) => {
   t.addEventListener("click", () => {
-    tabs.forEach((x) => { x.classList.remove("active"); x.setAttribute("aria-selected", "false"); });
-    t.classList.add("active"); t.setAttribute("aria-selected", "true");
+    tabs.forEach((x) => { x.classList.remove("active"); x.setAttribute("aria-pressed", "false"); });
+    t.classList.add("active"); t.setAttribute("aria-pressed", "true");
     const free = t.dataset.mode === "free";
     formFree.classList.toggle("hidden", !free);
     formStruct.classList.toggle("hidden", free);
@@ -52,9 +52,9 @@ const resultsIstEl = () => $("#results-ist");
 document.querySelectorAll(".ctx-tab").forEach((t) => {
   t.addEventListener("click", () => {
     document.querySelectorAll(".ctx-tab").forEach((x) => {
-      x.classList.remove("active"); x.setAttribute("aria-selected", "false");
+      x.classList.remove("active"); x.setAttribute("aria-pressed", "false");
     });
-    t.classList.add("active"); t.setAttribute("aria-selected", "true");
+    t.classList.add("active"); t.setAttribute("aria-pressed", "true");
     const ist = t.dataset.ctx === "ist";
     $("#panel-norma").classList.toggle("hidden", ist);
     $("#panel-ist").classList.toggle("hidden", !ist);
@@ -115,14 +115,34 @@ function showStatus(html, isError) {
 /* SEO/condivisione: l'URL riflette la ricerca (?q=...), cosi' e' copiabile e
    ricaricabile; il titolo della scheda riporta la norma trovata. */
 const BASE_TITLE = document.title;
-function syncUrl(q) {
-  try {
-    const u = new URL(location.href);
-    u.pathname = "/";   // da una pagina articolo, una nuova ricerca torna alla SPA
-    if (q) u.searchParams.set("q", q); else u.searchParams.delete("q");
-    history.replaceState(null, "", u);
-  } catch (_) { /* history non disponibile: nessun problema */ }
+function urlRicerca(q) {
+  const u = new URL(location.href);
+  u.pathname = "/";   // da una pagina articolo, una nuova ricerca torna alla SPA
+  u.hash = "";
+  u.searchParams.set("q", q);
+  return u.pathname + u.search;
 }
+
+/* Ogni ricerca e' un passo della cronologia, cosi' Indietro riporta alla precedente.
+   Si sostituisce invece di aggiungere quando la ricerca viene dall'indirizzo stesso
+   (?q=... all'apertura) e in embed, dove i passi finirebbero nella pagina ospite. */
+const indirizzo = () => location.pathname + location.search;
+let ultimoIndirizzo = indirizzo();
+let daIndirizzo = false;
+function syncUrl(url) {
+  try {
+    if (url !== indirizzo()) {
+      const sostituisci = daIndirizzo || document.body.classList.contains("embed");
+      history[sostituisci ? "replaceState" : "pushState"](null, "", url);
+    }
+  } catch (_) { /* history non disponibile: nessun problema */ }
+  daIndirizzo = false;
+  ultimoIndirizzo = indirizzo();
+}
+// Ogni indirizzo sa gia' ricostruire la sua vista (pagina articolo o ?q=): basta caricarlo.
+window.addEventListener("popstate", () => {
+  if (indirizzo() !== ultimoIndirizzo) location.reload();
+});
 
 /* `iniziale` = risposta di /api/articolo gia' resa dal server (pagina articolo
    /codice-civile/art-2043): niente seconda richiesta a Normattiva, si parte dalla fase 2. */
@@ -142,7 +162,7 @@ async function runSearch(payload, iniziale) {
   if (iniziale) return mostraRisultati(payload, iniziale);
   const seq = ++searchSeq;
   document.querySelectorAll(".solo-pagina").forEach((el) => el.remove());
-  syncUrl(payload.query || [payload.articolo && `art ${payload.articolo}`,
+  const url = urlRicerca(payload.query || [payload.articolo && `art ${payload.articolo}`,
     payload.tipo, payload.numero && payload.anno && `${payload.numero}/${payload.anno}`]
     .filter(Boolean).join(" "));
   resultsEl.hidden = true;
@@ -160,6 +180,9 @@ async function runSearch(payload, iniziale) {
     // FASE 1 — prima di tutto: l'articolo preciso della norma
     const art = await postJson("/api/articolo", payload);
     if (seq !== searchSeq) return;
+    // Ricerca di puro riferimento ("art 2043 cc"): l'URL diventa quello della pagina
+    // dell'articolo, condivisibile e con il testo gia' nell'HTML. Non in embed.
+    syncUrl((!document.body.classList.contains("embed") && art.url_condivisibile) || url);
     if (!art.ok) {
       showStatus(`<span class="error-box">${esc(art.error || "Errore nella ricerca.")}</span>`, true);
       return;
@@ -170,11 +193,6 @@ async function runSearch(payload, iniziale) {
       renderArticle(art.article);
     }
     document.title = art.label ? `${art.label} — Norma Express` : BASE_TITLE;
-    // Ricerca di puro riferimento ("art 2043 cc"): l'URL diventa quello della pagina
-    // dell'articolo, condivisibile e con il testo gia' nell'HTML. Non in embed.
-    if (art.url_condivisibile && !document.body.classList.contains("embed")) {
-      try { history.replaceState(null, "", art.url_condivisibile); } catch (_) {}
-    }
     await mostraRisultati(payload, art, true, fontiPromise, seq);
   } catch (err) {
     if (seq === searchSeq) {
@@ -195,6 +213,9 @@ async function mostraRisultati(payload, art, scroll, fontiPromise, seq) {
     $("#massime-body").innerHTML = "";
     $("#fonti-body").innerHTML = '<p class="empty-note loading-note"><span class="spinner" aria-hidden="true"></span>Cerco le fonti gratuite…</p>';
     $("#banche-links").innerHTML = "";
+    renderBancheBlocchi(null);      // mai i risultati della norma precedente sotto quella nuova
+    renderStatoRicerca(null);
+    $("#card-genesi").classList.add("hidden");
     $("#domanda-risposta").innerHTML = "";
     $("#disclaimer").textContent = "";
     statusEl.classList.add("hidden");
@@ -205,19 +226,23 @@ async function mostraRisultati(payload, art, scroll, fontiPromise, seq) {
     // FASE 2 — le fonti (interpretazione + giurisprudenza), elenco combinato
     const fonti = await (fontiPromise || postJson("/api/fonti", payload));
     if (seq !== undefined && seq !== searchSeq) return;   // ricerca superata da una piu' recente
-    const interp = (fonti.ok && fonti.interpretazioni) || [];
-    const giuri = (fonti.ok && fonti.giurisprudenza) || [];
+    if (!fonti.ok) throw new Error(fonti.error || "fonti non disponibili");
+    const interp = fonti.interpretazioni || [];
+    const giuri = fonti.giurisprudenza || [];
     const combined = dedupeByUrl([...interp, ...giuri]);
-    renderFonti(combined);
+    renderFonti(combined, fonti.stato_fonti);
     renderBanche(fonti.banche_dati);
+    renderStatoRicerca(fonti.ricerca);
     renderBancheBlocchi(fonti.banche_dati_risultati);
     preparaGenesi(fonti.genesi, payload);
     $("#disclaimer").textContent = fonti.disclaimer ||
       "Sintesi e fonti provengono da ricerche web su fonti gratuite e vanno verificate. Il testo dell'articolo è tratto da Normattiva. Non costituisce parere legale.";
 
     // FASE 3 — la sintesi unica (interpretazione + giurisprudenza)
-    loadSintesi(interp.map((h) => h.url), giuri.map((h) => h.url));
+    loadSintesi(interp.map((h) => h.url), giuri.map((h) => h.url), fonti.stato_fonti);
   } catch (err) {
+    if (seq !== undefined && seq !== searchSeq) return;
+    fillSintesi("", 0, {}, "errore");
     $("#fonti-body").innerHTML = '<p class="empty-note">Fonti non disponibili al momento. Riprova.</p>';
   }
 }
@@ -248,6 +273,7 @@ async function runIstituzionali(query) {
       showStatus(`<span class="error-box">${esc(d.error || "Errore nella ricerca.")}</span>`, true);
       return;
     }
+    renderStatoRicerca(d.ricerca, "#stato-ricerca-ist");
     fillIst("#gu-body", d.gazzetta);
     fillIst("#parl-body", d.parlamento);
     fillIst("#reg-body", d.regionale);
@@ -276,7 +302,7 @@ function fillIst(sel, ctx) {
           <span class="fonte-dom">${esc(h.source)}</span>
         </li>`;
       }).join("")}</ul>`
-    : '<p class="empty-note">Nessun risultato trovato per questa fonte. Prova con altre parole chiave o apri il portale ufficiale.</p>';
+    : notaVuoto(ctx && ctx.stato, "Nessun risultato trovato per questa fonte. Prova con altre parole chiave o apri il portale ufficiale.");
   const portalLinks = portali.map((p) =>
     `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)} →</a>`
   ).join("");
@@ -285,9 +311,9 @@ function fillIst(sel, ctx) {
 }
 
 /* Una sola sintesi estrattiva (interpretazione + giurisprudenza) + massime. */
-async function loadSintesi(interp_urls, giuri_urls) {
+async function loadSintesi(interp_urls, giuri_urls, stato) {
   if (!interp_urls.length && !giuri_urls.length) {
-    fillSintesi("", 0, {});
+    fillSintesi("", 0, {}, stato);
     return;
   }
   try {
@@ -303,7 +329,7 @@ async function loadSintesi(interp_urls, giuri_urls) {
   }
 }
 
-function fillSintesi(sintesi, hasSources, brocardi) {
+function fillSintesi(sintesi, hasSources, brocardi, stato) {
   const box = document.querySelector("#sintesi-body .digest-unified");
   if (box) {
     box.classList.remove("provisional");
@@ -315,7 +341,9 @@ function fillSintesi(sintesi, hasSources, brocardi) {
     } else if (hasSources) {
       box.innerHTML = '<span class="digest-note">Sintesi automatica non disponibile per questa ricerca. Consulta le fonti qui sotto o fai una domanda.</span>';
     } else {
-      box.innerHTML = '<span class="digest-note">Nessuna fonte trovata per la sintesi.</span>';
+      box.innerHTML = `<span class="digest-note">${VUOTO[stato]
+        ? "Sintesi non disponibile: non è stato possibile consultare le fonti."
+        : "Nessuna fonte trovata per la sintesi."}</span>`;
     }
   }
   const bro = brocardi || {};
@@ -331,11 +359,11 @@ function fillSintesi(sintesi, hasSources, brocardi) {
   }
 }
 
-function renderFonti(hits) {
+function renderFonti(hits, stato) {
   const box = $("#fonti-body");
   sourceIndex = buildIndex(hits);
   if (!hits || !hits.length) {
-    box.innerHTML = '<p class="empty-note">Nessuna fonte gratuita trovata. Usa le banche dati ufficiali qui sotto.</p>';
+    box.innerHTML = notaVuoto(stato, "Nessuna fonte gratuita trovata. Usa le ricerche qui sotto.");
     return;
   }
   const items = hits.map((h) => {
@@ -383,7 +411,7 @@ function renderArticle(a) {
     body.textContent = a.text;
     body.classList.remove("empty-note");
   } else {
-    body.className = "empty-note";
+    body.classList.add("empty-note");
     body.textContent = a.error || "Testo non disponibile. Apri l'atto su Normattiva.";
   }
 
@@ -420,7 +448,7 @@ function renderVigenza(a) {
   const base = a.permalink.split("!vig=")[0];
   const preset = a.vigenza || "";
   box.innerHTML = `
-    <span class="vig-label">📅 Testo a una data (multivigenza):</span>
+    <label class="vig-label" for="vig-date">Testo a una data (multivigenza):</label>
     <input type="date" id="vig-date" class="vig-date" value="${esc(preset)}" max="${new Date().toISOString().slice(0,10)}" />
     <button type="button" id="vig-go" class="vig-go">Apri versione storica →</button>`;
   const openHist = () => {
@@ -505,7 +533,9 @@ async function askQuestion(domanda) {
     const html = renderSegments(d.risposta, idx);
     const risposta = html
       ? `<div class="digest"><p class="block-title">Risposta dalle fonti</p><div class="digest-unified">${html}</div></div>`
-      : '<p class="empty-note">Non ho trovato un passaggio pertinente. Prova a riformulare o consulta le fonti qui sotto.</p>';
+      : notaVuoto(d.ricerca && d.ricerca.stato, fonti
+        ? "Non ho trovato un passaggio pertinente. Prova a riformulare o consulta le fonti qui sotto."
+        : "Non ho trovato fonti per questa domanda. Prova a riformularla.");
     box.innerHTML = `<div class="risposta">
       <p class="domanda-eco">« ${esc(domanda)} »</p>
       ${risposta}
@@ -526,6 +556,35 @@ function renderBanche(links) {
   ).join("");
 }
 
+/* Un blocco vuoto puo' voler dire due cose opposte: "ho guardato e non c'e'
+   niente" oppure "non ho potuto guardare". Prima entrambe finivano nello
+   stesso "Nessun risultato", e la seconda si leggeva come la prima: chi
+   consulta ne ricavava che su quel punto non c'e' giurisprudenza. Ora il
+   backend manda `stato` per ogni blocco e un riepilogo per la richiesta. */
+const VUOTO = {
+  bloccato: "Ricerca non eseguita: il motore ha rifiutato la richiesta.",
+  errore: "Ricerca non eseguita: il motore non ha risposto.",
+};
+function notaVuoto(stato, testoNormale) {
+  const muro = VUOTO[stato];
+  return muro
+    ? `<p class="empty-note empty-muro">${muro}</p>`
+    : `<p class="empty-note">${testoNormale}</p>`;
+}
+/* Col muro, "0" accanto al nome della fonte si legge come "zero sentenze". */
+function conta(b) {
+  return VUOTO[b.stato] ? "&mdash;" : String((b.results || []).length);
+}
+/* Avviso unico in cima: se NESSUNA ricerca della richiesta e' andata a buon
+   fine, il muro e' generale e va detto una volta, non blocco per blocco. */
+function renderStatoRicerca(r, sel = "#stato-ricerca") {
+  const box = $(sel);
+  if (!box) return;
+  const msg = r && r.messaggio;
+  box.innerHTML = msg ? `<p class="avviso-muro">${esc(msg)}</p>` : "";
+  box.hidden = !msg;
+}
+
 /* Un blocco per banca dati. Un blocco senza risultati NON sparisce: resta coi
    suoi link, cosi' l'utente ha comunque una via verificabile (e capisce che
    quella fonte e' stata interrogata, non dimenticata). */
@@ -539,13 +598,13 @@ function renderBancheBlocchi(blocchi) {
       ${h.snippet ? `<span class="bd-snip">${esc(h.snippet)}</span>` : ""}</li>`).join("");
     const corpo = voci
       ? `<ul class="bd-list">${voci}</ul>`
-      : `<p class="empty-note">Nessun risultato diretto. Apri la ricerca sulla fonte.</p>`;
+      : notaVuoto(b.stato, "Nessun risultato diretto. Apri la ricerca sulla fonte.");
     const links = [
       `<a href="${esc(b.ricerca)}" target="_blank" rel="noopener">Cerca su questa fonte &rarr;</a>`,
       b.portale ? `<a href="${esc(b.portale.url)}" target="_blank" rel="noopener">${esc(b.portale.name)}</a>` : "",
     ].filter(Boolean).join("");
     return `<section class="bd-blocco">
-      <h3 class="bd-nome">${esc(b.nome)} <span class="bd-conta">${(b.results || []).length}</span></h3>
+      <h3 class="bd-nome">${esc(b.nome)} <span class="bd-conta">${conta(b)}</span></h3>
       ${corpo}<div class="bd-links">${links}</div></section>`;
   }).join("");
 }
@@ -584,10 +643,10 @@ async function caricaGenesi(payload, btn) {
       const voci = (f.results || []).map((h) =>
         `<li><a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a></li>`).join("");
       return `<section class="bd-blocco">
-        <h3 class="bd-nome">${esc(f.nome)} <span class="bd-conta">${(f.results || []).length}</span></h3>
+        <h3 class="bd-nome">${esc(f.nome)} <span class="bd-conta">${conta(f)}</span></h3>
         <p class="bd-desc">${esc(f.descrizione)}</p>
         ${voci ? `<ul class="bd-list">${voci}</ul>`
-               : `<p class="empty-note">Nessun atto trovato per questa fase.</p>`}
+               : notaVuoto(f.stato, "Nessun atto trovato per questa fase.")}
         <div class="bd-links"><a href="${esc(f.ricerca)}" target="_blank" rel="noopener">Cerca questa fase &rarr;</a></div>
       </section>`;
     }).join("");
@@ -632,6 +691,7 @@ function esc(s) {
     const freeTab = document.querySelector('.mode-toggle [data-mode="free"]');
     if (freeTab) freeTab.click();
     $("#q").value = q;
+    daIndirizzo = true;
     formFree.requestSubmit();
   }
 })();

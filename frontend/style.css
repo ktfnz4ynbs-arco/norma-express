@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light dark;
   --navy-900: #0e1c38;
   --navy-800: #14284b;
   --navy-700: #1d3a68;
@@ -12,13 +13,13 @@
   --surface: #ffffff;
   --ink: #182233;
   --ink-soft: #5b6678;
-  --ink-faint: #8a94a4;
+  --ink-faint: #5e6878;
   --line: #e7e2d7;
   --line-strong: #dbd4c5;
 
   --official: #12684d;
   --official-bg: #e2f1ea;
-  --web: #9a6614;
+  --web: #8a5a10;
   --web-bg: #f7ecd6;
 
   --radius: 18px;
@@ -28,6 +29,9 @@
   --shadow-lg: 0 24px 60px -20px rgba(14, 28, 56, .35), 0 8px 24px -12px rgba(14, 28, 56, .18);
   --maxw: 860px;
   --ease: cubic-bezier(.22, 1, .36, 1);
+  /* Avviso: un blocco vuoto perche' il motore ha detto no, non perche' non
+     ci sia nulla. Colore d'attenzione, non il grigio dell'assenza. */
+  --warn-ink: #8a5a00; --warn-bg: #fff8e6; --warn-line: #e8cf93;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -35,10 +39,11 @@
     --navy-900: #060c18; --navy-800: #0b1526; --navy-700: #14243f;
     --navy: #cdd9f2; --gold: #d8b675; --gold-2: #d0aa6a; --gold-soft: #3c3320;
     --bg: #0c111b; --bg-2: #0f1521; --surface: #151c2a;
-    --ink: #e9edf4; --ink-soft: #9ba7ba; --ink-faint: #6d7789;
+    --ink: #e9edf4; --ink-soft: #9ba7ba; --ink-faint: #7f8ba0;
     --line: #26303f; --line-strong: #303c4e;
     --official: #6fd3b0; --official-bg: #10312500; --web: #e3ba75; --web-bg: #2f2510;
     --official-bg: #123023;
+    --warn-ink: #e7c480; --warn-bg: #2a2110; --warn-line: #57441f;
     --shadow-sm: 0 1px 2px rgba(0,0,0,.3);
     --shadow: 0 4px 16px rgba(0,0,0,.35);
     --shadow-lg: 0 30px 60px -24px rgba(0,0,0,.7), 0 8px 24px rgba(0,0,0,.4);
@@ -125,7 +130,7 @@ body {
   background: var(--bg-2); border: 1.5px solid var(--line-strong); border-radius: 13px;
   padding: 7px 7px 7px 14px; transition: border-color .2s, box-shadow .2s;
 }
-.input-row:focus-within { border-color: var(--gold); box-shadow: 0 0 0 4px rgba(198,154,84,.16); }
+.input-row:focus-within { border-color: var(--navy); box-shadow: 0 0 0 4px rgba(198,154,84,.16); }
 .in-ic { color: var(--ink-faint); flex: none; }
 .input-row input {
   flex: 1; border: 0; background: transparent; color: var(--ink);
@@ -160,16 +165,16 @@ body {
 .chip:active { transform: translateY(1px); }
 .chip:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
-.grid-fields { display: grid; grid-template-columns: 1.7fr .8fr .8fr .8fr; gap: 12px; }
+.grid-fields { display: grid; grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(0, .8fr)); gap: 12px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field label { font-size: 12.5px; font-weight: 600; color: var(--ink-soft); }
 .field input, .field select {
-  font: inherit; font-size: 15px; padding: 11px 12px; color: var(--ink);
+  width: 100%; font: inherit; font-size: 16px; padding: 11px 12px; color: var(--ink);
   background: var(--bg-2); border: 1.5px solid var(--line-strong); border-radius: 10px;
   transition: border-color .2s, box-shadow .2s;
 }
 .field input:focus, .field select:focus {
-  outline: none; border-color: var(--gold); box-shadow: 0 0 0 4px rgba(198,154,84,.16);
+  outline: none; border-color: var(--navy); box-shadow: 0 0 0 4px rgba(198,154,84,.16);
 }
 
 /* -------------------------------------------------------------- MAIN */
@@ -255,10 +260,10 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 .art-vigenza:empty { display: none; }
 .vig-label { font-size: 13px; font-weight: 600; color: var(--ink-soft); }
 .vig-date {
-  font: inherit; font-size: 14px; padding: 6px 10px; color: var(--ink);
+  font: inherit; font-size: 16px; padding: 6px 10px; color: var(--ink);
   background: var(--bg-2); border: 1.5px solid var(--line-strong); border-radius: 8px;
 }
-.vig-date:focus { outline: none; border-color: var(--gold); box-shadow: 0 0 0 3px var(--gold-soft); }
+.vig-date:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 3px var(--gold-soft); }
 .vig-go {
   font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
   color: var(--navy); background: var(--bg-2); border: 1px solid var(--line-strong);
@@ -373,6 +378,27 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
   background: var(--bg-2); border: 1px dashed var(--line-strong); border-radius: 12px;
 }
 
+/* Un blocco vuoto per un muro anti-bot non deve somigliare a un'assenza di
+   risultati: colore d'avviso, non il grigio del "non c'e' nulla". */
+.empty-note.empty-muro {
+  color: var(--warn-ink, #8a5a00);
+  background: var(--warn-bg, #fff8e6);
+  border: 1px solid var(--warn-line, #e8cf93);
+  border-style: solid;
+}
+.avviso-muro {
+  margin: 0 0 14px; padding: 13px 15px; border-radius: 12px;
+  font-size: 14.5px; line-height: 1.55;
+  color: var(--warn-ink, #8a5a00);
+  background: var(--warn-bg, #fff8e6);
+  border: 1px solid var(--warn-line, #e8cf93);
+}
+
+/* Con l'avviso generale in cima, i singoli blocchi non lo ripetono: restano il
+   trattino al posto del numero e i link per cercare sulla fonte. */
+#stato-ricerca:not([hidden]) ~ #card-banche .empty-muro,
+#stato-ricerca-ist:not([hidden]) ~ .card .empty-muro { display: none; }
+
 /* Riassunti estrattivi dalle fonti */
 .hit-sum {
   margin: 9px 0 0; font-size: 14px; line-height: 1.6; color: var(--ink);
@@ -435,7 +461,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
   .brand-text .brand-title { font-size: 27px; }
   .search-panel { padding: 16px; margin-bottom: -52px; }
   main { padding-top: 74px; }
-  .grid-fields { grid-template-columns: 1fr 1fr; }
+  .grid-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .input-row { flex-wrap: wrap; padding: 10px; }
   .input-row input { width: 100%; order: 2; }
   .in-ic { order: 1; }
@@ -455,23 +481,28 @@ body.embed main { padding-top: 12px; }
 
 /* --- Blocchi per banca dati e genesi della norma --- */
 .banche-blocchi{display:flex;flex-direction:column;gap:14px}
-.bd-blocco{border:1px solid var(--line,#e3e6ef);border-radius:12px;padding:12px 14px}
+.bd-blocco{border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .bd-nome{font-size:15px;margin:0 0 2px;display:flex;align-items:center;gap:8px}
 .bd-conta{font-size:11px;font-weight:700;padding:1px 8px;border-radius:10px;
-  background:var(--chip-bg,#eef1f8);color:var(--muted,#5b6479)}
-.bd-desc{font-size:12.5px;color:var(--muted,#5b6479);margin:0 0 8px}
+  background:var(--bg-2);color:var(--ink-soft)}
+.bd-desc{font-size:12.5px;color:var(--ink-soft);margin:0 0 8px}
 .bd-list{margin:8px 0 10px;padding-left:18px;display:flex;flex-direction:column;gap:7px}
 .bd-list li{font-size:14px;line-height:1.5}
-.bd-snip{display:block;font-size:12.5px;color:var(--muted,#5b6479);margin-top:2px}
+.bd-snip{display:block;font-size:12.5px;color:var(--ink-soft);margin-top:2px}
+/* Senza colore esplicito questi link prendevano il blu di default del
+   browser: illeggibile a tema scuro. E quando la ricerca e' bloccata sono
+   l'unica cosa che resta all'utente, quindi devono leggersi. */
 .bd-links{display:flex;flex-wrap:wrap;gap:12px;font-size:13px}
+.bd-links a,.bd-list a{color:var(--navy);font-weight:600;text-decoration:none;border-bottom:1px solid var(--line-strong)}
+.bd-links a:hover,.bd-list a:hover{border-bottom-color:var(--gold)}
 .genesi-motivi{font-size:14px;margin-bottom:10px}
 .genesi-motivi ul{margin:6px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
 .genesi-perche{font-weight:600;margin:0}
-.disclaimer-min{font-size:12px;color:var(--muted,#5b6479);margin-top:12px;line-height:1.55}
+.disclaimer-min{font-size:12px;color:var(--ink-soft);margin-top:12px;line-height:1.55}
 .btn-ghost{font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;
-  background:var(--chip-bg,#eef1f8);color:var(--accent,#1f3a63);
-  border:1px solid var(--line,#e3e6ef);border-radius:10px;padding:9px 16px;margin-top:4px}
-.btn-ghost:hover{border-color:var(--accent,#1f3a63)}
+  background:var(--bg-2);color:var(--navy);
+  border:1px solid var(--line);border-radius:10px;padding:9px 16px;margin-top:4px}
+.btn-ghost:hover{border-color:var(--gold)}
 .btn-ghost[disabled]{opacity:.55;cursor:default}
 
 /* --- Sezione "Come funziona" (contenuto statico indicizzabile) --- */

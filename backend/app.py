@@ -119,20 +119,21 @@ def ricerca(q: Query):
                 "updates": a.updates, "error": a.error,
                 "abrogato": a.abrogato, "versions": a.versions,
             }
-        interpretazioni = f_int.result()
-        giurisprudenza = f_giu.result()
+        interpretazioni, e_int = f_int.result()
+        giurisprudenza, e_giu = f_giu.result()
 
     return {
         "ok": True,
         "label": label,
         "reference_found": ref is not None,
         "search_provider": search.provider_status(),
+        "ricerca": search.riepilogo_ricerca([e_int, e_giu]),
         "article": article,
         "interpretazioni": interpretazioni,
         "giurisprudenza": giurisprudenza,
-        "banche_dati": search.deep_links(label),
+        "banche_dati": search.deep_links(label, free_terms),
         "disclaimer": "Interpretazioni e giurisprudenza provengono da ricerche web su fonti "
-                      "terze e vanno verificate. Il testo dell'articolo e' tratto da Normattiva. "
+                      "terze e vanno verificate. Il testo dell'articolo è tratto da Normattiva. "
                       "Questo strumento non costituisce parere legale.",
     }
 
@@ -303,25 +304,32 @@ def fonti(q: Query):
         f_int = ex.submit(search.interpretazione, label, free_terms)
         f_giu = ex.submit(search.giurisprudenza, label, free_terms)
         f_ban = ex.submit(search.banche_dati, label, free_terms)
-        interpretazioni = f_int.result()
-        giurisprudenza = f_giu.result()
+        interpretazioni, e_int = f_int.result()
+        giurisprudenza, e_giu = f_giu.result()
         banche = f_ban.result()
     return {
         "ok": True, "label": label,
         "search_provider": search.provider_status(),
+        # Com'e' andata la ricerca nel suo insieme: distingue "non c'e' nulla"
+        # da "non ho potuto guardare". Senza, un blocco vuoto per un muro
+        # anti-bot si legge come un'assenza di giurisprudenza.
+        "ricerca": search.riepilogo_ricerca([e_int, e_giu], banche),
+        # Le due ricerche generiche da sole: i blocchi per corte possono riuscire anche
+        # quando queste sono bloccate, e allora l'elenco vuoto va spiegato lo stesso.
+        "stato_fonti": search.riepilogo_ricerca([e_int, e_giu])["stato"],
         "interpretazioni": interpretazioni,
         "giurisprudenza": giurisprudenza,
         # Blocchi per corte: ogni banca dati e' interrogata con una ricerca
         # ristretta al suo dominio, cosi' il risultato e' attribuibile a chi
         # l'ha emesso invece di dipendere da una ricerca generica.
         "banche_dati_risultati": banche,
-        "banche_dati": search.deep_links(label),
+        "banche_dati": search.deep_links(label, free_terms),
         # Contesto a parte (vedi /api/lavori). Qui si dice solo SE conviene
         # aprirlo e perche': il frontend lo richiama quando "motivi" non e' vuoto.
         "genesi": {"motivi": search.motivi_genesi(
             label, free_terms, anno_corrente=date.today().year)},
         "disclaimer": "Interpretazioni e giurisprudenza provengono da ricerche web su fonti "
-                      "gratuite e vanno verificate. Il testo dell'articolo e' tratto da "
+                      "gratuite e vanno verificate. Il testo dell'articolo è tratto da "
                       "Normattiva. Questo strumento non costituisce parere legale.",
     }
 
@@ -342,9 +350,11 @@ def lavori(q: Query):
         return {"ok": False, "error": "Inserisci un articolo di legge o una richiesta."}
     free_terms = q.query or ""
     fasi = search.iter_parlamentare(label, free_terms)
+    riepilogo = search.riepilogo_ricerca(fasi)
     return {
         "ok": True, "label": label,
         "search_provider": search.provider_status(),
+        "ricerca": riepilogo,
         "fasi": fasi,
         "portali": list(search.PORTALI_ITER),
         "motivi": search.motivi_genesi(label, free_terms,
@@ -368,11 +378,13 @@ def istituzionali(q: Query):
         fg = ex.submit(search.gazzetta_ufficiale, query)
         fp = ex.submit(search.parlamento, query)
         fr = ex.submit(search.regionale, query)
+        gazzetta, parlamento, regionale = fg.result(), fp.result(), fr.result()
         return {
             "ok": True, "query": query,
-            "gazzetta": fg.result(),
-            "parlamento": fp.result(),
-            "regionale": fr.result(),
+            "ricerca": search.riepilogo_ricerca([gazzetta, parlamento, regionale]),
+            "gazzetta": gazzetta,
+            "parlamento": parlamento,
+            "regionale": regionale,
             "disclaimer": "Risultati da ricerca web su portali istituzionali, da "
                           "verificare sulle fonti ufficiali. Non costituisce parere legale.",
         }
@@ -392,24 +404,39 @@ def domanda(req: DomandaReq):
     if not dom:
         return {"ok": False, "error": "Scrivi una domanda."}
     ctx = (req.query or "").strip()
-    hits = search.web_search(f"{ctx} {dom}".strip(), 6)
+    hits, esito = search.cerca(f"{ctx} {dom}".strip(), 6)
     urls = [h["url"] for h in hits]
     risposta = enrich.unified_summary(urls, dom, max_sentences=7, max_chars=1200)
     fonti = [{"title": h["title"], "url": h["url"], "source": h["source"],
               "trusted": h["trusted"]} for h in hits]
-    return {"ok": True, "risposta": risposta, "fonti": fonti}
+    return {"ok": True, "risposta": risposta, "fonti": fonti,
+            "ricerca": search.riepilogo_ricerca([esito])}
 
 
 # --- Pagine server-rendered (SEO) + sitemap: vedi pagine.py ---------------
 app.include_router(pagine.router)
 
 # --- Frontend statico (montato per ultimo cosi' le API hanno precedenza) ---
+# "no-cache" = il browser tiene la copia ma chiede sempre conferma (ETag -> 304).
+# Senza, decide lui per quanto fidarsi: dopo un deploy si vedeva la versione vecchia.
+RICONTROLLA = {"Cache-Control": "no-cache"}
+
+
+class AssetRicontrollati(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers.update(RICONTROLLA)
+        return resp
+
+
 if FRONTEND.exists():
-    app.mount("/assets", StaticFiles(directory=str(FRONTEND)), name="assets")
+    app.mount("/assets", AssetRicontrollati(directory=str(FRONTEND)), name="assets")
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
-        return pagine.render_home(request)
+        resp = pagine.render_home(request)
+        resp.headers.update(RICONTROLLA)
+        return resp
 
     @app.get("/robots.txt", include_in_schema=False)
     def robots(request: Request):

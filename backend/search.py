@@ -119,10 +119,11 @@ def _provider_ok(nome: str) -> None:
         _stato_provider.pop(nome, None)
 
 
-def _provider_ko(nome: str) -> None:
+def _provider_ko(nome: str, esito: str = "errore") -> None:
     with _stato_lock:
         st = _stato_provider.setdefault(nome, {"fail": 0, "fino": 0.0})
         st["fail"] += 1
+        st["esito"] = esito
         if st["fail"] >= FALLIMENTI_MAX:
             st["fino"] = time.monotonic() + PAUSA_PROVIDER
 
@@ -131,6 +132,12 @@ def _provider_in_pausa(nome: str) -> bool:
     with _stato_lock:
         st = _stato_provider.get(nome)
         return bool(st and st["fino"] > time.monotonic())
+
+
+def _provider_ultimo_esito(nome: str) -> str:
+    """Perche' il provider e' in pausa: "bloccato" oppure "errore"."""
+    with _stato_lock:
+        return (_stato_provider.get(nome) or {}).get("esito", "errore")
 
 
 def reset_provider() -> None:
@@ -148,7 +155,7 @@ WEB_TTL = float(os.environ.get("WEB_CACHE_TTL", str(6 * 3600)))
 WEB_TTL_VUOTO = 45.0
 WEB_MAX = 512
 WEB_BUDGET = 12.0       # secondi: oltre, non si provano altri provider
-_web_cache: "OrderedDict" = OrderedDict()   # chiave -> (scadenza, risultati)
+_web_cache: "OrderedDict" = OrderedDict()   # chiave -> (scadenza, risultati, esito)
 _web_inflight: dict = {}
 _web_lock = threading.Lock()
 
@@ -169,20 +176,26 @@ def _cache_get(chiave):
             _web_cache.pop(chiave, None)
             return None
         _web_cache.move_to_end(chiave)
-        return [dict(h) for h in voce[1]]
+        return [dict(h) for h in voce[1]], voce[2]
 
 
-def _cache_put(chiave, risultati: list) -> None:
+def _cache_put(chiave, risultati: list, esito: str = "ok") -> None:
     ttl = WEB_TTL if risultati else WEB_TTL_VUOTO
     with _web_lock:
-        _web_cache[chiave] = (time.monotonic() + ttl, [dict(h) for h in risultati])
+        _web_cache[chiave] = (time.monotonic() + ttl, [dict(h) for h in risultati], esito)
         _web_cache.move_to_end(chiave)
         while len(_web_cache) > WEB_MAX:
             _web_cache.popitem(last=False)
 
 
+# La pagina dichiara essa stessa di non aver trovato nulla (it/en).
+_SENZA_ESITI_RE = re.compile(
+    r"no results (?:found|were found)|did not match any|class=[\"'][^\"']*no-results"
+    r"|nessun risultato|non ha prodotto risultati", re.I)
+
+
 # ---------------------------------------------------------------- Brave API
-def _brave(query: str, n: int, dedupe: str = "domain") -> list:
+def _brave(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain") -> tuple:
     try:
         r = rete.get(
             BRAVE_ENDPOINT,
@@ -194,8 +207,8 @@ def _brave(query: str, n: int, dedupe: str = "domain") -> list:
         r.raise_for_status()
         data = r.json()
     except (requests.RequestException, ValueError):
-        _provider_ko("brave")
-        return []
+        _provider_ko("brave", "errore")
+        return [], "errore"
     _provider_ok("brave")
 
     hits, seen = [], set()
@@ -211,7 +224,8 @@ def _brave(query: str, n: int, dedupe: str = "domain") -> list:
         hits.append(Hit(title=_strip(item.get("title", "")), url=url,
                         snippet=_strip(item.get("description", "")),
                         source=dom, trusted=dom in TRUSTED))
-    return _rank(hits, n)
+    out = _rank(hits, n, drop_docs)
+    return out, ("ok" if out else "nessun_risultato")
 
 
 # ------------------------------------------------------------ DuckDuckGo HTML
@@ -224,17 +238,21 @@ def _unwrap(url: str) -> str:
     return url
 
 
-def _ddg(query: str, n: int, dedupe: str = "domain") -> list:
+def _ddg(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain") -> tuple:
     try:
         r = rete.post(DDG, data={"q": query}, headers={"User-Agent": UA}, timeout=TIMEOUT)
         r.raise_for_status()
     except requests.RequestException:
-        _provider_ko("ddg")
-        return []
-    # pagina di challenge/anomaly: nessun risultato utile
+        _provider_ko("ddg", "errore")
+        return [], "errore"
+    # Pagina di challenge/anomaly: il motore ha risposto, ma con un muro. Vuol dire
+    # l'opposto di una ricerca senza esiti, quindi l'esito lo dice.
     if "result__a" not in r.text:
-        _provider_ko("ddg")
-        return []
+        if _SENZA_ESITI_RE.search(r.text):
+            _provider_ok("ddg")
+            return [], "nessun_risultato"
+        _provider_ko("ddg", "bloccato")
+        return [], "bloccato"
     _provider_ok("ddg")
 
     hits, seen = [], set()
@@ -256,11 +274,12 @@ def _ddg(query: str, n: int, dedupe: str = "domain") -> list:
         seen.add(key)
         hits.append(Hit(title=title, url=url, snippet=snippet, source=dom,
                         trusted=dom in TRUSTED))
-    return _rank(hits, n)
+    out = _rank(hits, n, drop_docs)
+    return out, ("ok" if out else "nessun_risultato")
 
 
 # --------------------------------------------------------- Startpage (keyless)
-def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain") -> list:
+def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain") -> tuple:
     """Risultati Google via Startpage: nessuna API key, nessuna registrazione."""
     try:
         r = rete.get(
@@ -271,13 +290,17 @@ def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain
         )
         r.raise_for_status()
     except requests.RequestException:
-        _provider_ko("startpage")
-        return []
+        _provider_ko("startpage", "errore")
+        return [], "errore"
 
-    # 200 ma con una pagina di verifica anti-bot al posto dei risultati = blocco
-    if "result-title" not in r.text and re.search(r"captcha|unusual traffic", r.text, re.I):
-        _provider_ko("startpage")
-        return []
+    # 200 ma senza risultati: o lo dice la pagina ("nessun risultato"), o e' una
+    # verifica anti-bot. Nel dubbio e' un muro: mai far passare un blocco per assenza.
+    if "result-title" not in r.text:
+        if _SENZA_ESITI_RE.search(r.text):
+            _provider_ok("startpage")
+            return [], "nessun_risultato"
+        _provider_ko("startpage", "bloccato")
+        return [], "bloccato"
     _provider_ok("startpage")
 
     clean = re.sub(r"(?is)<(style|script)[^>]*>.*?</\1>", " ", r.text)
@@ -299,7 +322,8 @@ def _startpage(query: str, n: int, drop_docs: bool = True, dedupe: str = "domain
         seen.add(key)
         hits.append(Hit(title=title, url=url, snippet=snips[i] if i < len(snips) else "",
                         source=dom, trusted=dom in TRUSTED))
-    return _rank(hits, n, drop_docs)
+    out = _rank(hits, n, drop_docs)
+    return out, ("ok" if out else "nessun_risultato")
 
 
 # --------------------------------------------------------------------- public
@@ -319,34 +343,53 @@ def _nome_provider(engine) -> str:
     return _NOMI_PROVIDER.get(getattr(engine, "__name__", ""), "")
 
 
-def _web_search_diretto(query: str, n: int, dedupe: str, engines: list) -> list:
+# Esiti di una ricerca, dal piu' informativo al meno:
+#   ok               -> almeno un risultato
+#   nessun_risultato -> il motore ha risposto per davvero, ma non c'era nulla
+#   errore           -> il motore non ha risposto (rete, timeout, 5xx)
+#   bloccato         -> il motore ha risposto con una pagina di verifica/anomaly
+# La distinzione non e' pedanteria: "non esiste giurisprudenza su questo punto"
+# e "non ho potuto guardare" portano chi legge a due conclusioni opposte, e la
+# seconda non deve mai passare per la prima.
+_GRAVITA = {"nessun_risultato": 1, "errore": 2, "bloccato": 3}
+
+
+def _prova_provider(query: str, n: int, engines: list, **opzioni) -> tuple:
     """Prova i provider in ordine, saltando quelli in pausa, entro WEB_BUDGET secondi.
+
+    Restituisce (risultati, esito). Se nessun provider da' risultati, l'esito e' il
+    piu' grave incontrato: un muro conta piu' di un silenzio. Un provider saltato
+    perche' in pausa porta con se' l'esito che ce l'ha messo: non averlo interrogato
+    non e' un'assenza di risultati.
 
     Ogni risultato porta `consultato_il` (UTC): QUANDO la ricerca e' stata fatta
     davvero, anche se poi viene servita dalla cache. Una fonte terza va sempre
     letta insieme alla data in cui e' stata consultata.
     """
     t0 = time.monotonic()
+    attivi = [e for e in engines if not _provider_in_pausa(_nome_provider(e))]
+    esiti = [_provider_ultimo_esito(_nome_provider(e)) for e in engines if e not in attivi]
     # se TUTTI i provider sono in pausa si prova comunque: meglio un tentativo che il vuoto
-    candidati = [e for e in engines if not _provider_in_pausa(_nome_provider(e))] or engines
+    candidati = attivi or engines
     consultato = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for engine in candidati:
         if time.monotonic() - t0 > WEB_BUDGET:
+            esiti.append("errore")
             break
         try:
-            hits = engine(query, n, dedupe=dedupe)
+            hits, esito = engine(query, n, **opzioni)
         except Exception:
-            hits = []
+            hits, esito = [], "errore"
         if hits:
-            out = [asdict(h) for h in hits]
-            for h in out:
-                h["consultato_il"] = consultato
-            return out
-    return []
+            return [dict(asdict(h), consultato_il=consultato) for h in hits], "ok"
+        esiti.append(esito)
+    return [], max(esiti, key=lambda e: _GRAVITA.get(e, 0), default="errore")
 
 
-def web_search(query: str, n: int = 6, dedupe: str = "domain") -> list:
+def cerca(query: str, n: int = 6, dedupe: str = "domain") -> tuple:
     """Cerca sul web con la catena di provider, con cache e single-flight.
+
+    Restituisce (risultati, esito): vedi `_GRAVITA` per gli esiti possibili.
 
     `dedupe="url"` serve alle ricerche ristrette a un singolo dominio
     (operatore `site:`): deduplicando per dominio tornerebbe UN solo risultato.
@@ -372,9 +415,9 @@ def web_search(query: str, n: int = 6, dedupe: str = "domain") -> list:
             return hit
 
     try:
-        risultati = _web_search_diretto(query, n, dedupe, engines)
-        _cache_put(chiave, risultati)
-        return [dict(h) for h in risultati]
+        risultati, esito = _prova_provider(query, n, engines, dedupe=dedupe)
+        _cache_put(chiave, risultati, esito)
+        return [dict(h) for h in risultati], esito
     finally:
         if owner:
             with _web_lock:
@@ -382,22 +425,69 @@ def web_search(query: str, n: int = 6, dedupe: str = "domain") -> list:
             ev.set()
 
 
-def interpretazione(label: str, extra: str = "") -> list:
+def web_search(query: str, n: int = 6, dedupe: str = "domain") -> list:
+    """Solo i risultati di `cerca`, per chi non ha bisogno di sapere com'e' andata."""
+    return cerca(query, n, dedupe)[0]
+
+
+def riepilogo_ricerca(*gruppi) -> dict:
+    """Come e' andata la ricerca NEL SUO INSIEME, per la richiesta corrente.
+
+    Serve perche' un blocco vuoto, da solo, non distingue "non c'e' nulla" da
+    "non ho potuto guardare": se pero' NESSUNA delle ricerche della stessa
+    richiesta ha prodotto un risultato e almeno una ha sbattuto contro un muro,
+    il muro e' generale e va detto una volta sola, in cima.
+
+    `gruppi` sono liste di blocchi (quelli con la chiave "stato") oppure esiti
+    gia' pronti (stringhe).
+    """
+    esiti = []
+    for g in gruppi:
+        for x in (g or []):
+            if isinstance(x, str):
+                esiti.append(x)
+            elif isinstance(x, dict) and "stato" in x:
+                esiti.append(x["stato"])
+    if not esiti:
+        return {"stato": "nessun_risultato", "provider": provider_status(), "messaggio": ""}
+    if "ok" in esiti:
+        return {"stato": "ok", "provider": provider_status(), "messaggio": ""}
+    if "bloccato" in esiti:
+        return {"stato": "bloccato", "provider": provider_status(),
+                "messaggio": "I motori di ricerca hanno rifiutato le richieste. "
+                             "I risultati mancano perché non è stato possibile "
+                             "interrogarli, non perché non esistano. "
+                             "Usa i link alle banche dati."}
+    if "errore" in esiti:
+        return {"stato": "errore", "provider": provider_status(),
+                "messaggio": "I motori di ricerca non hanno risposto. I risultati "
+                             "mancano per un problema di collegamento, non perché "
+                             "non esistano. Usa i link alle banche dati."}
+    return {"stato": "nessun_risultato", "provider": provider_status(), "messaggio": ""}
+
+
+def interpretazione(label: str, extra: str = "") -> tuple:
+    """(risultati, esito) - vedi `cerca`."""
     q = f"{label} {extra} interpretazione spiegazione commento dottrina".strip()
-    return web_search(q, 6)
+    return cerca(q, 6)
 
 
-def giurisprudenza(label: str, extra: str = "") -> list:
+def giurisprudenza(label: str, extra: str = "") -> tuple:
+    """(risultati, esito) - vedi `cerca`."""
     q = f"{label} {extra} giurisprudenza sentenza cassazione massima".strip()
-    return web_search(q, 6)
+    return cerca(q, 6)
 
 
-def deep_links(ref_label: str) -> list:
-    """Ricerche pronte verso banche dati GRATUITE (sempre disponibili)."""
-    q = quote_plus(ref_label)
+def deep_links(ref_label: str, extra: str = "") -> list:
+    """Ricerche pronte verso banche dati GRATUITE (sempre disponibili).
+
+    `extra` e' il testo scritto dall'utente: ci finisce l'argomento, che deve
+    arrivare fino al link, non fermarsi alla ricerca lato server.
+    """
+    q = quote_plus(_con_argomento(ref_label, extra))
     links = []
     for b in BANCHE:
-        links.append({"name": b["ricerca_nome"], "url": _url_ricerca(b, ref_label)})
+        links.append({"name": b["ricerca_nome"], "url": _url_ricerca(b, ref_label, extra)})
         if b.get("portale"):
             links.append(b["portale"])
     links += [
@@ -445,7 +535,25 @@ BANCHE = (
 )
 
 
-def _url_ricerca(banca: dict, label: str) -> str:
+def _con_argomento(label: str, extra: str) -> str:
+    """`label` piu' le parole di `extra` che non ci sono gia'.
+
+    `label` e' solo il riferimento normalizzato ("art. 2043 codice civile");
+    l'ARGOMENTO - quello che l'utente voleva davvero sapere - sta in `extra`,
+    cioe' nel testo come l'ha scritto lui. Le ricerche lato server lo usavano
+    gia'; i LINK di ricerca no, e siccome con i motori bloccati il blocco resta
+    quasi sempre vuoto, quel link e' l'unica cosa che l'utente ha in mano:
+    portarlo su una ricerca senza il suo argomento vuol dire fargli ridigitare
+    tutto. Le parole gia' presenti nel riferimento non si ripetono.
+    """
+    base = (label or "").strip()
+    noti = set(re.findall(r"\w+", base.lower()))
+    agg = [t for t in (extra or "").split()
+           if re.sub(r"\W", "", t.lower()) and re.sub(r"\W", "", t.lower()) not in noti]
+    return " ".join(x for x in (base, " ".join(agg)) if x).strip()
+
+
+def _url_ricerca(banca: dict, label: str, extra: str = "") -> str:
     """Link che PORTA CON SE' la query.
 
     I portali di Cassazione e Consulta espongono form che non accettano la
@@ -454,21 +562,25 @@ def _url_ricerca(banca: dict, label: str) -> str:
     cui forma di URL e' stabile e verificabile.
     """
     siti = " OR ".join("site:" + d for d in banca["domini"])
-    return "https://duckduckgo.com/?q=" + quote_plus(f"{siti} {label}")
+    return "https://duckduckgo.com/?q=" + quote_plus(f"{siti} {_con_argomento(label, extra)}")
 
 
 def _cerca_banca(banca: dict, label: str, extra: str, n: int) -> dict:
     siti = " OR ".join("site:" + d for d in banca["domini"])
     q = " ".join(x for x in (siti, label, extra, banca["termini"]) if x)
     try:
-        hits = web_search(q, n, dedupe="url")
+        hits, esito = cerca(q, n, dedupe="url")
     except Exception:
-        hits = []
+        hits, esito = [], "errore"
     # L'operatore site: non e' onorato allo stesso modo da tutti i provider:
     # si filtra comunque per dominio, cosi' l'attribuzione alla corte e' certa.
     hits = [h for h in hits if any(d in h.get("source", "") for d in banca["domini"])]
-    return {"id": banca["id"], "nome": banca["nome"], "results": hits[:n],
-            "ricerca": _url_ricerca(banca, label), "portale": banca.get("portale")}
+    # Il motore ha risposto ma da questa banca dati non e' uscito nulla: e'
+    # un'assenza vera, non un muro.
+    if esito == "ok" and not hits:
+        esito = "nessun_risultato"
+    return {"id": banca["id"], "nome": banca["nome"], "results": hits[:n], "stato": esito,
+            "ricerca": _url_ricerca(banca, label, extra), "portale": banca.get("portale")}
 
 
 def banche_dati(label: str, extra: str = "", n: int = 4) -> list:
@@ -493,7 +605,7 @@ def banche_dati(label: str, extra: str = "", n: int = 4) -> list:
 # appartiene invece di mescolare tutto.
 FASI_ITER = (
     {"id": "ddl", "nome": "Disegni e proposte di legge",
-     "descrizione": "Il testo come e' stato presentato alle Camere.",
+     "descrizione": "Il testo come è stato presentato alle Camere.",
      "domini": ("camera.it", "senato.it"),
      "termini": "disegno di legge proposta di legge testo presentato"},
     {"id": "lavori", "nome": "Lavori preparatori",
@@ -522,14 +634,16 @@ def _cerca_fase(fase: dict, label: str, extra: str, n: int) -> dict:
     siti = " OR ".join("site:" + d for d in fase["domini"])
     q = " ".join(x for x in (siti, label, extra, fase["termini"]) if x)
     try:
-        hits = web_search(q, n, dedupe="url")
+        hits, esito = cerca(q, n, dedupe="url")
     except Exception:
-        hits = []
+        hits, esito = [], "errore"
     hits = [h for h in hits if any(d in h.get("source", "") for d in fase["domini"])]
+    if esito == "ok" and not hits:
+        esito = "nessun_risultato"
     return {"id": fase["id"], "nome": fase["nome"], "descrizione": fase["descrizione"],
-            "results": hits[:n],
+            "results": hits[:n], "stato": esito,
             "ricerca": "https://duckduckgo.com/?q=" + quote_plus(
-                " ".join((siti, label, fase["termini"])))}
+                " ".join((siti, _con_argomento(label, extra), fase["termini"])))}
 
 
 def iter_parlamentare(label: str, extra: str = "", n: int = 4) -> list:
@@ -587,14 +701,14 @@ def motivi_genesi(label: str, extra: str = "", versioni: int = 0,
                       % versioni)
     if abrogato:
         motivi.append("La norma risulta abrogata: i lavori aiutano a capire da cosa "
-                      "e' stata sostituita.")
+                      "è stata sostituita.")
 
     if anno_corrente:
         anni = [int(m.group(1)) for m in _ANNO_RE.finditer(_ART_RE.sub(" ", label))]
         if anni and max(anni) >= anno_corrente - 3:
             motivi.append("Norma recente (%d): per le nuove discipline la "
-                          "giurisprudenza e' ancora scarsa e i lavori preparatori "
-                          "sono spesso la fonte piu' solida." % max(anni))
+                          "giurisprudenza è ancora scarsa e i lavori preparatori "
+                          "sono spesso la fonte più solida." % max(anni))
 
     # dedup conservando l'ordine
     visti, out = set(), []
@@ -606,54 +720,53 @@ def motivi_genesi(label: str, extra: str = "", versioni: int = 0,
 
 
 # ================================================== FONTI ISTITUZIONALI
-def _institutional(query: str, prefer: list, n: int = 8) -> list:
+def _institutional(query: str, prefer: list, n: int = 8) -> tuple:
     """Ricerca web (keyless) ri-ordinata dando priorita' ai domini del contesto.
-    Tiene i PDF: per le fonti istituzionali sono i documenti ufficiali."""
+    Tiene i PDF: per le fonti istituzionali sono i documenti ufficiali.
+    Restituisce (risultati, esito) e usa la stessa catena di provider delle altre
+    ricerche, Brave compreso quando c'e' la chiave."""
     chiave = ("ist", query, tuple(prefer), n)
     gia = _cache_get(chiave)
     if gia is not None:
         return gia
 
-    consultato = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    hits = [] if _provider_in_pausa("startpage") else _startpage(query, 14, drop_docs=False)
-    if not hits:
-        hits = [] if _provider_in_pausa("ddg") else _ddg(query, 14)
+    hits, esito = _prova_provider(query, 14, _engines(), drop_docs=False)
 
     def pref_score(h):
         for i, d in enumerate(prefer):
-            if d in h.source:
+            if d in h["source"]:
                 return len(prefer) - i
         return -1  # domini non prioritari in coda ma non esclusi
 
     hits.sort(key=pref_score, reverse=True)
-    out = [dict(asdict(h), consultato_il=consultato) for h in hits[:n]]
-    _cache_put(chiave, out)
-    return out
+    out = hits[:n]
+    _cache_put(chiave, out, esito)
+    return out, esito
 
 
 def gazzetta_ufficiale(query: str) -> dict:
-    hits = _institutional(f"gazzetta ufficiale {query}", ["gazzettaufficiale.it"])
-    return {"results": hits, "portali": [
+    hits, esito = _institutional(f"gazzetta ufficiale {query}", ["gazzettaufficiale.it"])
+    return {"results": hits, "stato": esito, "portali": [
         {"name": "Gazzetta Ufficiale — ricerca", "url": "https://www.gazzettaufficiale.it/"},
         {"name": "GU Serie Generale", "url": "https://www.gazzettaufficiale.it/gazzetta/serie_generale/caricaDettaglio"},
     ]}
 
 
 def parlamento(query: str) -> dict:
-    hits = _institutional(
+    hits, esito = _institutional(
         f"{query} disegno di legge proposta di legge iter parlamentare",
         ["camera.it", "senato.it", "openpolis.it"])
-    return {"results": hits, "portali": [
+    return {"results": hits, "stato": esito, "portali": [
         {"name": "Camera — Progetti di legge", "url": "https://www.camera.it/leg19/126"},
         {"name": "Senato — Disegni di legge (iter)", "url": "https://www.senato.it/leg/19/BGT/Schede/Ddliter/index.html"},
     ]}
 
 
 def regionale(query: str) -> dict:
-    hits = _institutional(
+    hits, esito = _institutional(
         f"{query} legge regionale consiglio regionale",
         ["consiglio.regione", "regione.", "normelombardia", "arianna"])
-    return {"results": hits, "portali": [
+    return {"results": hits, "stato": esito, "portali": [
         {"name": "Normattiva — Motore federato regionale",
          "url": "https://www.normattiva.it/legislazioneRegionale"},
     ]}
@@ -664,10 +777,11 @@ def normattiva_url(query: str) -> str:
     chiave = ("nurl", query)
     gia = _cache_get(chiave)
     if gia:
-        return gia[0]["url"]
-    if _provider_in_pausa("startpage"):
+        return gia[0][0]["url"]
+    nome, engine = ("brave", _brave) if BRAVE_KEY else ("startpage", _startpage)
+    if _provider_in_pausa(nome):
         return ""
-    for h in _startpage(f"{query} normattiva", 10):
+    for h in engine(f"{query} normattiva", 10, dedupe="url")[0]:
         if "normattiva.it" in h.url and ("uri-res" in h.url or "N2Ls" in h.url):
             _cache_put(chiave, [{"url": h.url}])
             return h.url

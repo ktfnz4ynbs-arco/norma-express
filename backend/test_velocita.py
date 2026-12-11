@@ -175,7 +175,7 @@ def test_ricerca_web_ripetuta_non_ricontatta_il_motore():
 
     def engine(q, k, dedupe="domain"):
         n.append(1)
-        return [_hit("https://www.brocardi.it/a")]
+        return [_hit("https://www.brocardi.it/a")], "ok"
     search._engines = lambda: [engine]
     r1 = search.web_search("art 2043 interpretazione", 6)
     r2 = search.web_search("art 2043 interpretazione", 6)
@@ -183,7 +183,7 @@ def test_ricerca_web_ripetuta_non_ricontatta_il_motore():
 
 
 def test_ogni_risultato_dichiara_quando_e_stato_consultato():
-    search._engines = lambda: [lambda q, k, dedupe="domain": [_hit("https://x.it/a")]]
+    search._engines = lambda: [lambda q, k, dedupe="domain": ([_hit("https://x.it/a")], "ok")]
     h = search.web_search("q1", 3)[0]
     assert h["consultato_il"].endswith("Z")
 
@@ -194,13 +194,13 @@ def test_ricerca_senza_risultati_non_resta_in_cache_a_lungo():
 
     def engine(q, k, dedupe="domain"):
         stato["n"] += 1
-        return [] if stato["n"] == 1 else [_hit("https://x.it/a")]
+        return ([], "bloccato") if stato["n"] == 1 else ([_hit("https://x.it/a")], "ok")
     search._engines = lambda: [engine]
     assert search.web_search("q2", 3) == []
     assert search.WEB_TTL_VUOTO < 120
     with search._web_lock:                       # simula il passare dei secondi
-        for k, (scad, v) in list(search._web_cache.items()):
-            search._web_cache[k] = (time.monotonic() - 1, v)
+        for k, (scad, v, _esito) in list(search._web_cache.items()):
+            search._web_cache[k] = (time.monotonic() - 1, v, _esito)
     assert len(search.web_search("q2", 3)) == 1
 
 
@@ -210,7 +210,7 @@ def test_richieste_identiche_in_parallelo_interrogano_il_motore_una_volta():
     def engine(q, k, dedupe="domain"):
         n.append(1)
         time.sleep(0.15)
-        return [_hit("https://x.it/a")]
+        return [_hit("https://x.it/a")], "ok"
     search._engines = lambda: [engine]
     ts = [threading.Thread(target=lambda: search.web_search("q3", 3)) for _ in range(5)]
     [t.start() for t in ts]
@@ -220,14 +220,14 @@ def test_richieste_identiche_in_parallelo_interrogano_il_motore_una_volta():
 
 def test_provider_che_fallisce_viene_saltato_poi_riprovato():
     def startpage(q, k, dedupe="domain"):
-        search._provider_ko("startpage")
-        return []
+        search._provider_ko("startpage", "bloccato")
+        return [], "bloccato"
     startpage.__name__ = "_startpage"
     chiamate = {"ddg": 0}
 
     def ddg(q, k, dedupe="domain"):
         chiamate["ddg"] += 1
-        return [_hit("https://x.it/z")]
+        return [_hit("https://x.it/z")], "ok"
     ddg.__name__ = "_ddg"
     search._engines = lambda: [startpage, ddg]
 
@@ -242,10 +242,91 @@ def test_tutti_i_provider_in_pausa_si_prova_comunque():
     search._provider_ko("startpage"); search._provider_ko("startpage")
 
     def startpage(q, k, dedupe="domain"):
-        return [_hit("https://x.it/s")]
+        return [_hit("https://x.it/s")], "ok"
     startpage.__name__ = "_startpage"
     search._engines = lambda: [startpage]
     assert len(search.web_search("solo", 3)) == 1
+
+
+def test_provider_in_pausa_non_diventa_nessun_risultato():
+    """Startpage bloccato e in pausa, DuckDuckGo tace: resta un muro, non un'assenza."""
+    search._provider_ko("startpage", "bloccato")
+    search._provider_ko("startpage", "bloccato")
+
+    def startpage(q, k, dedupe="domain"):
+        raise AssertionError("in pausa: non va interrogato")
+    startpage.__name__ = "_startpage"
+    search._engines = lambda: [startpage, lambda q, k, dedupe="domain": ([], "nessun_risultato")]
+    assert search.cerca("z", 3) == ([], "bloccato")
+    assert search.cerca("z", 3) == ([], "bloccato")      # anche dalla cache
+
+
+class _Risposta:
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        pass
+
+
+@pytest.mark.parametrize("html,atteso", [
+    ("<html>please complete the challenge</html>", "bloccato"),
+    ("<html>No results found for your query</html>", "nessun_risultato"),
+])
+def test_startpage_e_ddg_distinguono_il_muro_dal_vuoto(monkeypatch, html, atteso):
+    monkeypatch.setattr(search.rete, "get", lambda *a, **k: _Risposta(html))
+    monkeypatch.setattr(search.rete, "post", lambda *a, **k: _Risposta(html))
+    assert search._startpage("x", 3) == ([], atteso)
+    assert search._ddg("x", 3) == ([], atteso)
+
+
+def _api(percorso, corpo):
+    from fastapi.testclient import TestClient
+    return TestClient(app_mod.app).post(percorso, json=corpo).json()
+
+
+def test_fonti_istituzionali_e_domande_dichiarano_il_blocco(store):
+    search._engines = lambda: [lambda q, k, **o: ([], "bloccato")]
+    d = _api("/api/istituzionali", {"query": "salario minimo"})
+    assert d["ricerca"]["stato"] == "bloccato" and d["ricerca"]["messaggio"]
+    assert all(d[k]["stato"] == "bloccato" for k in ("gazzetta", "parlamento", "regionale"))
+    assert _api("/api/domanda", {"domanda": "quando si prescrive?"})["ricerca"]["stato"] == "bloccato"
+    assert _api("/api/fonti", {"query": "art 2043 codice civile"})["stato_fonti"] == "bloccato"
+
+
+def test_fonti_istituzionali_usano_la_catena_dei_provider_e_tengono_i_pdf():
+    """Prima chiamavano Startpage e DuckDuckGo a mano: la chiave Brave non aveva effetto."""
+    opzioni = []
+
+    def brave(q, k, **o):
+        opzioni.append(o)
+        return [_hit("https://altro.it/a"), _hit("https://www.gazzettaufficiale.it/a.pdf")], "ok"
+    search._engines = lambda: [brave]
+    d = search.gazzetta_ufficiale("salario minimo")
+    assert opzioni == [{"drop_docs": False}]
+    assert d["stato"] == "ok" and d["results"][0]["url"].endswith("a.pdf")
+
+
+def test_home_e_asset_vengono_ricontrollati_dal_browser():
+    """Dopo un deploy il browser non deve restare sulla versione vecchia."""
+    from fastapi.testclient import TestClient
+    c = TestClient(app_mod.app)
+    for url in ("/", "/assets/app.js", "/assets/style.css"):
+        assert c.get(url).headers["cache-control"] == "no-cache", url
+    etag = c.get("/assets/app.js").headers["etag"]
+    r = c.get("/assets/app.js", headers={"If-None-Match": etag})
+    assert r.status_code == 304 and r.headers["cache-control"] == "no-cache"
+
+
+def test_brave_con_la_chiave_serve_anche_le_fonti_istituzionali(monkeypatch):
+    risposta = _Risposta("")
+    risposta.json = lambda: {"web": {"results": [
+        {"url": "https://www.gazzettaufficiale.it/a.pdf", "title": "GU", "description": "d"}]}}
+    monkeypatch.setattr(search, "BRAVE_KEY", "chiave-di-prova")
+    monkeypatch.setattr(search.rete, "get", lambda *a, **k: risposta)
+    search._engines = lambda: [search._brave]
+    assert search.gazzetta_ufficiale("x")["results"][0]["url"].endswith("a.pdf")   # PDF tenuti
+    assert search.cerca("x", 3) == ([], "nessun_risultato")                        # altrove scartati
 
 
 # ----------------------------------------------------------------- PAGINE FONTE

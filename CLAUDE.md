@@ -59,8 +59,41 @@ la query**, scaricando sull'utente il compito di ridigitare tutto in un form vuo
   e a `web_search`. Non rimuoverlo.
 - `deep_links()` ora include, per ogni banca dati, un link che **porta con se' la query**
   (motore + operatore `site:`, forma di URL stabile) oltre al portale ufficiale.
+- ⚠️ **Il link deve portare l'ARGOMENTO, non solo la norma** (2026-11-09). `label` e'
+  il riferimento normalizzato; l'argomento sta in `extra`, il testo come l'utente l'ha
+  scritto. Le ricerche lato server lo usavano gia', i link no: si arrivava su una
+  ricerca del solo "art. 2043 codice civile", senza "responsabilita' del medico". E
+  siccome coi motori bloccati il blocco resta vuoto, quel link e' l'unica cosa in mano
+  all'utente. Ora `_con_argomento(label, extra)` li unisce senza ripetere le parole
+  gia' presenti, ed e' usato da `_url_ricerca()`, dai blocchi banca dati, dalle fasi
+  dell'iter e da `deep_links()`. Chi aggiunge un link di ricerca passi da li'.
 - Un blocco **senza risultati non sparisce**: resta coi suoi link, cosi' si vede che la
   fonte e' stata interrogata e non dimenticata.
+- ⚠️ **"Non c'e' nulla" e "non ho potuto guardare" non sono la stessa cosa** (2026-11-09).
+  Prima entrambi finivano in un `[]` indistinguibile e il frontend scriveva "Nessun
+  risultato": chi consulta ne deduceva che su quel punto non c'e' giurisprudenza. Ora
+  i provider restituiscono `(risultati, esito)` con esito `ok` / `bloccato` (pagina di
+  verifica anti-bot: DuckDuckGo e Startpage la riconoscono dall'assenza dei marcatori
+  dei risultati) / `errore` (rete) / `nessun_risultato`. `cerca()` e' `web_search()` che
+  dice anche com'e' andata, e quando nessun provider da' risultati tiene **l'esito piu'
+  grave**: un muro conta piu' di un silenzio. Ogni blocco porta `stato`;
+  `riepilogo_ricerca()` guarda la richiesta nel suo insieme e, se NESSUNA ricerca e'
+  riuscita, lo dice una volta in cima (`ricerca` in `/api/fonti`, `/api/ricerca`,
+  `/api/lavori`). Il frontend mostra "&mdash;" invece di "0" e un riquadro d'avviso,
+  non il grigio dell'assenza. **Chi aggiunge un provider restituisca l'esito**, non un
+  `[]` muto.
+- **Vale per ogni ricerca** (2026-12-11): anche `/api/istituzionali` e `/api/domanda` mandano
+  `ricerca`, e `/api/fonti` manda `stato_fonti` (le due ricerche generiche da sole). Un provider
+  in pausa conserva l'esito che ce l'ha messo: saltarlo non e' "nessun risultato". Le fonti
+  istituzionali passano da `_engines()`, quindi usano Brave quando c'e' `BRAVE_API_KEY`.
+
+## Interfaccia: regole dalla revisione del 2026-12-11
+- **Cronologia**: ogni ricerca aggiunge un passo (`syncUrl` -> `pushState`), Indietro ricarica
+  l'indirizzo precedente. In embed e con `?q=` all'apertura si sostituisce, non si aggiunge.
+- **Cache del browser**: home e `/assets` escono con `Cache-Control: no-cache` (ETag -> 304).
+- **Colori**: solo i token di `:root`, mai valori di riserva fissi: nel tema scuro non cambiano.
+  `--ink-faint` e' gia' al minimo leggibile (4,5:1) su tutti gli sfondi: non schiarirlo.
+- **Campi** a 16px (sotto, Safari su iPhone ingrandisce la pagina) e griglie con `minmax(0, ...)`.
 
 ## Genesi della norma: contesto separato richiamato quando serve (2026-11-04)
 Richiesta utente: distinguere **disegno di legge · lavori preparatori · emendamenti ·

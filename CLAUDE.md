@@ -98,6 +98,34 @@ la query**, scaricando sull'utente il compito di ridigitare tutto in un form vuo
 - Titoli articolo: marchio omesso se il titolo supera 40 caratteri (limite SERP ~60).
 - Audit SEO aggiornato: `docs/audit-seo-2026-12-18.md`.
 
+## Banca dati giurisprudenziale: Brocardi + massime Cassazione (2026-12-18)
+`brocardi.py` + `giurisprudenza.py` + `POST /api/giurisprudenza` + card `#card-giuridb`. Verificato su pagine
+REALI (fixture = estratti in `fixtures/brocardi_*.html`).
+- **Indirizzi senza motori di ricerca**: la sitemap di Brocardi (`/sitemap_index.xml.gz`, robots.txt la dichiara)
+  elenca l'URL esatto di ogni articolo (Libro/Titolo/Capo non deducibili dal numero). Una scarica in streaming
+  (~1 s), salvata in cache 7 gg; preparata all'avvio da `brocardi.riscalda()` (env `BROCARDI_WARM=0` la spegne).
+  Atti coperti: i 4 codici + Costituzione + l.fall. + 9 testi unici/codici verificati (`_CODICI`, `_ALTRI`).
+  ⚠️ l'URL breve `/art2043.html` e' un **404**: non costruire URL a mano.
+- **Scheda articolo** (`parse_scheda`, pagina ~1 MB con fino a 500 massime): ratio legis, brocardi (latino),
+  spiegazione (solo prime frasi), massime con estremi completi (`div.sentenza` + `.extended-judgment`) e link alla
+  singola massima (`/massimario/ID.html`). Si salva la scheda gia' estratta, non l'HTML: max 150 massime + 20 Sezioni
+  Unite. Cache 3 gg (poi aggiornata in background), freno proprio (`BROCARDI_INTERVAL`), non quello di Normattiva.
+- **Mai bloccante** (vincolo utente): `pacchetto()` ha un tetto (`BROCARDI_API_DEADLINE`, 9 s); se scade risponde
+  `in_corso` e la lettura prosegue in background. Il frontend (`caricaGiuriDb`) parte in parallelo, indipendente da
+  `/api/fonti` (che da Railway puo' essere bloccata), con tetto di 11 s e pulsante "Riprova". Stati onesti:
+  `atto_non_coperto`, `articolo_non_trovato`, `nessun_articolo`, `in_preparazione`, `non_disponibile`.
+- **Per argomento senza motori**: le pagine dei Libri elencano "Art. N — Rubrica": `cerca_per_argomento` cerca i
+  termini SPECIFICI (rari nelle rubriche) e, se una rubrica li contiene tutti, tiene solo quelle. Poi le massime si
+  filtrano con TUTTI i termini (`massime_pertinenti`). Solo i 4 codici; la Costituzione non ha rubriche. Se nessuna
+  rubrica corrisponde ("responsabilita' medica" da sola) si dice, non si inventa un articolo.
+- **"Giurisprudenza consolidata"**: `giurisprudenza.segnali()` CONTA (massime, Sezioni Unite, anni) e riporta le formule
+  presenti nei testi ("orientamento consolidato/costante") e i segnali di contrasto. E' un riscontro, mai un verdetto:
+  il testo lo dice ("non un giudizio"). Non trasformarlo in un giudizio automatico.
+- ⚠️ **Italgiure non e' raggiungibile** dall'ambiente di sviluppo (TLS chiuso a monte): la Cassazione arriva dal
+  massimario di Brocardi, non da una ricerca diretta su Italgiure. Resta il deep-link in `search.BANCHE`.
+- ⚠️ I **termini d'uso di Brocardi non sono stati letti**: si mostrano estratti brevi con link alla fonte (come gia'
+  per `enrich.brocardi_extract`) e robots.txt consente la scansione. Se serve piu' certezza, leggerli o scrivere a Brocardi.
+
 ## Interfaccia: regole dalla revisione del 2026-12-11
 - **Cronologia**: ogni ricerca aggiunge un passo (`syncUrl` -> `pushState`), Indietro ricarica
   l'indirizzo precedente. In embed e con `?q=` all'apertura si sostituisce, non si aggiunge.

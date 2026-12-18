@@ -110,7 +110,8 @@ def _decodifica(raw: bytes, header_charset: Optional[str]) -> str:
     return raw.decode("cp1252", errors="replace")
 
 
-def _scarica(url: str) -> Optional[str]:
+def _scarica(url: str, max_bytes: int = PAGINA_MAX_BYTES,
+             deadline: float = PAGINA_DEADLINE) -> Optional[str]:
     """Scarica UNA pagina HTML con tetto di tempo e di dimensione."""
     r = None
     try:
@@ -121,12 +122,12 @@ def _scarica(url: str) -> Optional[str]:
         ctype = (r.headers.get("Content-Type") or "").lower()
         if ctype and "html" not in ctype and "text/plain" not in ctype:
             return None
-        fine = time.monotonic() + PAGINA_DEADLINE
+        fine = time.monotonic() + deadline
         pezzi, tot = [], 0
         for blocco in r.iter_content(65536):
             pezzi.append(blocco)
             tot += len(blocco)
-            if tot >= PAGINA_MAX_BYTES or time.monotonic() > fine:
+            if tot >= max_bytes or time.monotonic() > fine:
                 break
         raw = b"".join(pezzi)
         if raw[:5] == b"%PDF-":
@@ -181,7 +182,7 @@ def _clean(s: str) -> str:
 
 
 # --------------------------------------------------------- extractive summary
-_ABBR = re.compile(r"\b(art|artt|n|cass|civ|pen|sez|cod|proc|lett|co|comma|d|lgs|reg|par|pag|cfr|ss|op|cit)\.",
+_ABBR = re.compile(r"\b(art|artt|n|cass|civ|pen|sez|cod|proc|lett|co|comma|d|lgs|reg|par|pag|cfr|ss|op|cit|cost)\.",
                    re.I)
 
 

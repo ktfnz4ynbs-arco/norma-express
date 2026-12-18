@@ -556,3 +556,39 @@ def test_titolo_non_supera_60_caratteri_o_perde_il_marchio():
     _setup()
     t = re.search(r"<title>(.*?)</title>", client.get("/codice-civile/art-2043").text, re.S).group(1)
     assert len(t) <= 60, t
+
+
+def _fetch_con_rinvii(ref):
+    CHIAMATE.append(ref.articolo)
+    testo = ("Il danno si valuta secondo l'art. 2044 e l'articolo 2043-bis; ancora l'art. 2044. "
+             "Non vale l'art. 5 l. 241/1990.")
+    return ArticleResult(ok=True, query_label=ref.label, act_title="REGIO DECRETO 16 marzo 1942, n. 262",
+                         article_heading=f"Art. {ref.articolo} — (Rubrica {ref.articolo})",
+                         text=testo, in_force_from="21/04/1942",
+                         permalink="https://www.normattiva.it/uri-res/N2Ls?urn:x", versions=1)
+
+
+def test_articoli_citati_solo_rinvii_sicuri_senza_duplicati_e_in_ordine():
+    _setup(fetch=_fetch_con_rinvii)
+    client.get("/codice-civile/art-2043")
+    _drena()
+    h = client.get("/codice-civile/art-2043").text
+    blocco = re.search(r'<nav class="art-collegati.*?</nav>', h, re.S).group(0)
+    assert re.findall(r'href="([^"]+)"', blocco) == [
+        "/codice-civile/art-2044", "/codice-civile/art-2043-bis"]     # ordine d'apparizione, 2044 una volta
+    assert "l. 241/1990" not in blocco and "art-5" not in blocco     # sigla esterna: non citato
+    assert "Art. 2043 bis c.c." in blocco
+
+
+def test_articoli_citati_rubrica_solo_se_gia_in_cache_e_nessun_blocco_senza_rinvii():
+    _setup(fetch=_fetch_con_rinvii)
+    client.get("/codice-civile/art-2044")                # ora 2044 e' in cache
+    client.get("/codice-civile/art-2043")
+    _drena()
+    n_prima = len(CHIAMATE)
+    h = client.get("/codice-civile/art-2043").text
+    assert len(CHIAMATE) == n_prima                      # il blocco non interroga Normattiva
+    assert "Rubrica 2044" in h and "Rubrica 2043-bis" not in h   # 2043-bis non e' in cache: niente rubrica
+    _setup()                                             # TESTO senza rinvii
+    client.get("/codice-civile/art-2043"); _drena()
+    assert "art-collegati" not in client.get("/codice-civile/art-2043").text

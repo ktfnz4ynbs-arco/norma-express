@@ -269,3 +269,6 @@ codici.
 3. **Slug leggibili o numerici** per le leggi note (`statuto-dei-lavoratori` vs
    `legge-300-1970`). Proposta: leggibili per codici e testi noti, numerici per il
    resto. Una volta pubblicati, gli slug non si cambiano.
+
+## Articoli citati (blocco `.art-collegati`)
+`pagine.articoli_citati`: gli stessi rinvii che `_collega` linka nel testo (stesso filtro prudente), senza duplicati, max 12, in ordine di apparizione. La rubrica compare solo se l'articolo è già in cache (mai attese su Normattiva). **Non esiste il blocco inverso "citato da"**: servirebbe aver letto tutti gli articoli e un elenco parziale sembrerebbe completo. L'ETag non cambia quando una rubrica entra in cache dopo: accettato (cache 1 h).

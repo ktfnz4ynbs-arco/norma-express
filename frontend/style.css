@@ -699,3 +699,13 @@ html[data-athena] .card-article { border-top: 1px solid var(--line); }
 @media (max-width: 620px) { html[data-athena] .card, html[data-athena] .search-panel { padding: 16px; } }
 .atti-azioni .go { order: 0; }
 .atti-norme .src-btn, .atti-indietro, .disclaimer-min .src-btn { padding-left: 0; padding-right: 0; }
+
+/* Articoli citati nel testo */
+.art-collegati { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line-strong); }
+.art-collegati h2 { font-size: 15px; margin: 0 0 8px; color: var(--ink); }
+.art-collegati ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px 18px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.art-collegati a { color: var(--navy); font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--gold-soft); }
+.art-collegati a:hover { border-color: var(--gold); }
+.art-collegati span { display: block; font-size: 13.5px; color: var(--ink-soft); }
+@media print { .art-collegati { display: none !important; } }

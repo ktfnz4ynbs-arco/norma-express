@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-{% set doc = pagina or indice %}<title>{% if doc %}{{ doc.title }}{% else %}Norma Express — Testo di legge, interpretazione e giurisprudenza{% endif %}</title>
+{% set doc = pagina or indice %}<title>{% if doc %}{{ doc.title }}{% else %}Norma Express — Articoli di legge e giurisprudenza{% endif %}</title>
 <meta name="description" content="{% if doc %}{{ doc.description }}{% else %}Cerca un articolo di legge: testo vigente da Normattiva, interpretazione e giurisprudenza della Cassazione con fonti verificabili. Gratuito.{% endif %}" />
 <meta name="robots" content="{{ ROBOTS }}" />
 <link rel="canonical" href="{{ CANONICAL }}" />
 <meta name="theme-color" content="#0e1c38" />
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
-<link rel="apple-touch-icon" href="/assets/og-image.png" />
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png" />
 
 <meta property="og:type" content="{{ 'article' if pagina else 'website' }}" />
 <meta property="og:locale" content="it_IT" />
@@ -17,7 +17,8 @@
 <meta property="og:title" content="{% if doc %}{{ doc.title_og }}{% else %}Norma Express — Ricerca giuridica rapida{% endif %}" />
 <meta property="og:description" content="{% if doc %}{{ doc.description }}{% else %}Testo vigente da Normattiva, interpretazione e giurisprudenza con fonti verificabili, in pochi secondi.{% endif %}" />
 <meta property="og:url" content="{{ CANONICAL }}" />
-<meta property="og:image" content="{{ BASE_URL }}/assets/og-image.png" />
+<meta property="og:image" content="{{ BASE_URL }}/assets/og-image.jpg" />
+<meta property="og:image:type" content="image/jpeg" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="Norma Express: articolo, interpretazione, giurisprudenza" />
@@ -41,10 +42,9 @@
 }
 </script>
 {% endif %}
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-<link rel="stylesheet" href="/assets/style.css" />
+<link rel="preload" href="/assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="/assets/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="/assets/style.css?v={{ ASSET_V }}" />
 </head>
 <body{% if pagina %} class="has-results pagina-articolo"{% elif indice %} class="has-results pagina-articolo pagina-indice"{% endif %}>
 
@@ -225,9 +225,14 @@
         <div id="art-updates" class="updates"></div>
         <p id="art-fonte" class="fonte-nota hidden"></p>
         {% endif %}
-        <a id="art-link" class="src-link" target="_blank" rel="noopener"{% if pagina %} href="{{ pagina.a.permalink }}"{% endif %}>Apri su Normattiva
+        <div class="art-azioni">
+          <a id="art-link" class="src-link" target="_blank" rel="noopener"{% if pagina %} href="{{ pagina.a.permalink }}"{% endif %}>Apri su Normattiva
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
         </a>
+          <button type="button" id="art-copia" class="src-link src-btn" title="Copia titolo, fonte, link e data di consultazione">Copia citazione</button>
+          <button type="button" class="src-link src-btn" onclick="window.print()" title="Stampa solo l'articolo">Stampa</button>
+          <span id="art-copia-esito" class="copia-esito" role="status"></span>
+        </div>
         <div id="art-vigenza" class="art-vigenza"></div>
         {% if pagina and pagina.nav %}
         <nav class="art-nav solo-pagina" aria-label="Articoli vicini">
@@ -373,6 +378,6 @@
 </div>
 
 {% if pagina %}<script type="application/json" id="articolo-iniziale">{{ pagina.iniziale|tojson }}</script>
-{% endif %}<script src="/assets/app.js"></script>
+{% endif %}<script src="/assets/app.js?v={{ ASSET_V }}"></script>
 </body>
 </html>

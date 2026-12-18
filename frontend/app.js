@@ -436,6 +436,9 @@ function renderArticle(a) {
   const link = $("#art-link");
   if (a.permalink) { link.href = a.permalink; link.classList.remove("hidden"); }
   else link.classList.add("hidden");
+  const copia = $("#art-copia");
+  if (copia) copia.classList.toggle("hidden", !(a.ok && a.text));
+  $("#art-copia-esito").textContent = "";
 
   renderVigenza(a);
 }
@@ -695,3 +698,38 @@ function esc(s) {
     formFree.requestSubmit();
   }
 })();
+
+
+/* Copia citazione: solo cio' che la scheda mostra (titolo, fonte, link, data). */
+(function () {
+  const btn = $("#art-copia");
+  if (!btn) return;
+  btn.addEventListener("click", async () => {
+    const titolo = $("#art-title").textContent.trim();
+    const url = $("#art-link").href || location.href;
+    const quando = new Date().toLocaleDateString("it-IT");
+    const testo = `${titolo}. Testo vigente da Normattiva (${url}), consultato il ${quando}.`;
+    const esito = $("#art-copia-esito");
+    try {
+      await navigator.clipboard.writeText(testo);
+      esito.textContent = "Citazione copiata.";
+    } catch (e) {
+      esito.textContent = "Copia non riuscita: selezionala a mano.";
+    }
+    setTimeout(() => { esito.textContent = ""; }, 4000);
+  });
+  // "/" porta il cursore sul campo di ricerca, come nei motori di ricerca.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    const q = $("#q");
+    if (q && q.offsetParent) { e.preventDefault(); q.focus(); q.select(); }
+  });
+})();
+
+/* Stampa: la data sul foglio e' quella di oggi, non quella di caricamento della pagina. */
+window.addEventListener("beforeprint", () => {
+  const c = $("#card-article");
+  if (c) c.dataset.stampa = new Date().toLocaleDateString("it-IT");
+});

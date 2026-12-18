@@ -40,6 +40,23 @@ _env = Environment(loader=FileSystemLoader(str(FRONTEND)),
 _TPL_HASH = hashlib.sha256((FRONTEND / "index.html").read_bytes()).hexdigest()[:12] \
     if (FRONTEND / "index.html").exists() else ""
 
+
+def _versione_asset() -> str:
+    """Impronta di style.css + app.js: finisce nell'URL (?v=) e nell'ETag delle pagine.
+    Con l'URL che cambia al cambiare del file, il browser puo' tenere CSS e JS per un
+    anno senza ricontrollarli (vedi app.AssetRicontrollati) e dopo un deploy vede subito
+    la versione nuova."""
+    h = hashlib.sha256()
+    for nome in ("style.css", "app.js"):
+        f = FRONTEND / nome
+        if f.exists():
+            h.update(f.read_bytes())
+    return h.hexdigest()[:10]
+
+
+ASSET_V = _versione_asset()
+_TPL_HASH += ASSET_V
+
 router = APIRouter()
 CACHE_HDR = "public, max-age=3600, stale-while-revalidate=86400"
 
@@ -65,7 +82,7 @@ def render(request: Request, status: int = 200, robots: str = "index, follow",
            canonical_path: str = "/", **ctx) -> HTMLResponse:
     b = base_url(request)
     html = _env.get_template("index.html").render(
-        BASE_URL=b, ROBOTS=robots, CANONICAL=b + canonical_path,
+        BASE_URL=b, ROBOTS=robots, ASSET_V=ASSET_V, CANONICAL=b + canonical_path,
         ATTI=[a for a in catalogo.CATALOGO.values() if a.in_sitemap], **ctx)
     return HTMLResponse(html, status_code=status)
 
@@ -375,7 +392,8 @@ def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
     article["page_url"] = catalogo.path_articolo(atto.slug, art)
     article["estratto_il"] = _data_it(fetched_at)
     return {
-        "title": f"{title} | Norma Express",
+        # Google taglia il titolo oltre ~60 caratteri: il marchio va dopo, solo se ci sta.
+        "title": f"{title} | Norma Express" if len(title) <= 40 else title,
         "title_og": title,
         "description": _taglia(("Articolo abrogato. " if a.get("abrogato") else "") +
                                (a.get("text") or ""), 155),

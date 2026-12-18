@@ -87,6 +87,17 @@ la query**, scaricando sull'utente il compito di ridigitare tutto in un form vuo
   in pausa conserva l'esito che ce l'ha messo: saltarlo non e' "nessun risultato". Le fonti
   istituzionali passano da `_engines()`, quindi usano Brave quando c'e' `BRAVE_API_KEY`.
 
+## Pesi, cache e font (2026-12-18)
+- **Font locali** (`frontend/fonts/*.woff2`, subset latino, variabili, assi limitati con `fonttools`): niente
+  Google Fonts (richieste a terzi + IP dei visitatori a Google = problema GDPR). Se si cambiano, rinominare il file.
+- **Asset versionati**: `pagine.ASSET_V` = impronta di `style.css`+`app.js`, nell'URL (`?v=`) e nell'ETag delle
+  pagine. Con `?v=` corretto o `.woff2` -> `immutable` 1 anno; altrimenti `no-cache`. Non linkare CSS/JS senza `?v={{ ASSET_V }}`.
+- `og-image.jpg` (33 KB) e `apple-touch-icon.png`: tenerli leggeri.
+- Cache SQLite: `Store.potatura()` toglie le voci oltre `STALE_MAX` (all'avvio e ogni 6 h): il volume si paga a GB.
+- Azioni articolo: "Copia citazione" (solo dati mostrati) e "Stampa" (CSS `@media print`: solo la norma); tasto `/` = ricerca.
+- Titoli articolo: marchio omesso se il titolo supera 40 caratteri (limite SERP ~60).
+- Audit SEO aggiornato: `docs/audit-seo-2026-12-18.md`.
+
 ## Interfaccia: regole dalla revisione del 2026-12-11
 - **Cronologia**: ogni ricerca aggiunge un passo (`syncUrl` -> `pushState`), Indietro ricarica
   l'indirizzo precedente. In embed e con `?q=` all'apertura si sostituisce, non si aggiunge.
@@ -119,7 +130,7 @@ nuova).
 
 ## SEO (2026-11-08)
 - `index.html` ora ha `<!doctype html>` + `<html lang="it">` (prima era in **quirks mode**, senza lingua).
-  Head: title/description con keyword, canonical, Open Graph/Twitter (`frontend/og-image.png`
+  Head: title/description con keyword, canonical, Open Graph/Twitter (`frontend/og-image.jpg`
   1200×630), favicon SVG, JSON-LD `WebApplication`.
 - Il backend serve `/` sostituendo `{{BASE_URL}}` e `{{ROBOTS}}`: base da env **`PUBLIC_URL`**
   (impostarla su Railway con il dominio definitivo) o, in mancanza, dagli header

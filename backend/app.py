@@ -420,12 +420,19 @@ app.include_router(pagine.router)
 # "no-cache" = il browser tiene la copia ma chiede sempre conferma (ETag -> 304).
 # Senza, decide lui per quanto fidarsi: dopo un deploy si vedeva la versione vecchia.
 RICONTROLLA = {"Cache-Control": "no-cache"}
+# CSS/JS escono con ?v=<impronta> (pagine.ASSET_V): l'URL cambia quando cambia il file,
+# quindi si possono tenere un anno senza ricontrollare (zero richieste alla seconda
+# visita). I font non cambiano mai: stesso criterio.
+PER_SEMPRE = {"Cache-Control": "public, max-age=31536000, immutable"}
 
 
 class AssetRicontrollati(StaticFiles):
-    def file_response(self, *args, **kwargs):
-        resp = super().file_response(*args, **kwargs)
-        resp.headers.update(RICONTROLLA)
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        resp = super().file_response(full_path, stat_result, scope, status_code)
+        qs = scope.get("query_string", b"")
+        versionato = qs.startswith(b"v=") and qs[2:].decode("ascii", "ignore") == pagine.ASSET_V
+        resp.headers.update(PER_SEMPRE if (versionato or str(full_path).endswith(".woff2"))
+                            else RICONTROLLA)
         return resp
 
 

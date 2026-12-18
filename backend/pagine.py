@@ -16,6 +16,7 @@ L. 633/1941). Interpretazione e giurisprudenza le carica il browser, come nella 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from dataclasses import asdict, replace
@@ -293,7 +294,8 @@ def _rinvio_esterno(dopo: str, atto: catalogo.Atto) -> bool:
     return not any(nome == p.rstrip(".") or nome == p for p in _PROPRI.get(atto.slug, ()))
 
 
-def testo_con_rinvii(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Markup:
+def testo_con_rinvii(testo: str, atto: catalogo.Atto, art: str, nums: set,
+                     citati: Optional[list] = None) -> Markup:
     """Solo nel CORPO dell'articolo. Dopo la riga di trattini Normattiva mette le note
     "AGGIORNAMENTO (n)": li' "art. 7" e' un articolo dell'atto MODIFICATIVO
     ("La L. 646/1982 ha disposto (con l'art. 7 ...)"), non di questo. Bug trovato
@@ -301,10 +303,11 @@ def testo_con_rinvii(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Ma
     testo = testo or ""
     note = _NOTE.search(testo)
     corpo, coda = (testo[:note.start()], testo[note.start():]) if note else (testo, "")
-    return Markup("").join([_collega(corpo, atto, art, nums), escape(coda)])
+    return Markup("").join([_collega(corpo, atto, art, nums, citati), escape(coda)])
 
 
-def _collega(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Markup:
+def _collega(testo: str, atto: catalogo.Atto, art: str, nums: set,
+             citati: Optional[list] = None) -> Markup:
     out, pos = [], 0
     for m in _RINVIO.finditer(testo):
         n = catalogo.norm_articolo(m.group(2) + (f"-{m.group(3).lower()}" if m.group(3) else ""))
@@ -322,12 +325,33 @@ def _collega(testo: str, atto: catalogo.Atto, art: str, nums: set) -> Markup:
             continue
         if stesso and "costituzione" in dopo[:60].lower() and atto.slug != "costituzione":
             continue
+        if citati is not None and n not in citati:
+            citati.append(n)          # stesso filtro prudente dei link: se non e' linkato, non e' "citato"
         out.append(escape(testo[pos:m.start()]))
         out.append(Markup('<a class="rinvio" href="{}">{}</a>').format(
             catalogo.path_articolo(atto.slug, n), testo[m.start():m.end()]))
         pos = m.end()
     out.append(escape(testo[pos:]))
     return Markup("").join(out)
+
+
+def articoli_citati(atto: catalogo.Atto, citati: list, max_voci: int = 12) -> list:
+    """Blocco "Articoli citati": solo i rinvii che il testo fa DAVVERO e che
+    `_collega` ha ritenuto sicuri (stesso atto, numero presente nell'indice).
+    La rubrica si aggiunge solo se l'articolo e' gia' in cache: non si aspetta Normattiva.
+    NON esiste il blocco inverso ("citato da"): richiederebbe di aver letto TUTTI gli
+    articoli, e un elenco parziale farebbe credere che sia completo."""
+    voci = []
+    for n in citati[:max_voci]:
+        rub = ""
+        row = cache.store()._row(f"art:{atto.slug}:{n}")
+        if row is not None and row["status"] == cache.OK and row["json"]:
+            d = json.loads(row["json"])
+            rub = rubrica(d.get("article_heading", ""), d.get("text", ""),
+                          riga=atto.slug != "costituzione")
+        voci.append({"num": n, "url": catalogo.path_articolo(atto.slug, n),
+                     "etichetta": f"Art. {n.replace('-', ' ')} {atto.abbr}", "rubrica": rub})
+    return voci
 
 
 def navigazione(atto: catalogo.Atto, art: str, idx: Optional[dict]) -> dict:
@@ -391,6 +415,9 @@ def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
         "permalink", "updates", "error", "abrogato", "versions", "vigenza")}
     article["page_url"] = catalogo.path_articolo(atto.slug, art)
     article["estratto_il"] = _data_it(fetched_at)
+    citati: list = []
+    testo_html = testo_con_rinvii(a.get("text") or "", atto, art,
+                                  set((idx or {}).get("nums", [])), citati)
     return {
         # Google taglia il titolo oltre ~60 caratteri: il marchio va dopo, solo se ci sta.
         "title": f"{title} | Norma Express" if len(title) <= 40 else title,
@@ -399,8 +426,8 @@ def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
                                (a.get("text") or ""), 155),
         "h1": h1, "atto_nome": atto.nome, "atto_slug": atto.slug, "articolo": art,
         "query": query, "a": a, "meta": meta, "data_estrazione": _data_it(fetched_at),
-        "testo_html": testo_con_rinvii(a.get("text") or "", atto, art,
-                                       set((idx or {}).get("nums", []))),
+        "testo_html": testo_html,
+        "collegati": articoli_citati(atto, citati),
         "nav": nav,
         "jsonld": {"@context": "https://schema.org", "@graph": [
             {k: v for k, v in legislation.items() if v is not None}, breadcrumb]},

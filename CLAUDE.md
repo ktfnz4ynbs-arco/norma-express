@@ -96,6 +96,11 @@ la query**, scaricando sull'utente il compito di ridigitare tutto in un form vuo
 - Cache SQLite: `Store.potatura()` toglie le voci oltre `STALE_MAX` (all'avvio e ogni 6 h): il volume si paga a GB.
 - Azioni articolo: "Copia citazione" (solo dati mostrati) e "Stampa" (CSS `@media print`: solo la norma); tasto `/` = ricerca.
 - Titoli articolo: marchio omesso se il titolo supera 40 caratteri (limite SERP ~60).
+- **Articoli citati** (`pagine.articoli_citati`, blocco `.art-collegati` nella pagina articolo): gli stessi
+  rinvii che `_collega` linka nel testo (stesso filtro prudente), senza duplicati, max 12, in ordine di
+  apparizione. La rubrica compare solo se l'articolo e' gia' in cache (mai attese su Normattiva). **Non esiste
+  il blocco inverso "citato da"**: servirebbe aver letto tutti gli articoli, e un elenco parziale sembrerebbe
+  completo. L'ETag non cambia quando una rubrica entra in cache dopo: accettato (cache 1 h).
 - Audit SEO aggiornato: `docs/audit-seo-2026-12-18.md`.
 
 ## Interfaccia: regole dalla revisione del 2026-12-11

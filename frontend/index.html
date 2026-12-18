@@ -234,6 +234,12 @@
           <span id="art-copia-esito" class="copia-esito" role="status"></span>
         </div>
         <div id="art-vigenza" class="art-vigenza"></div>
+        {% if pagina and pagina.collegati %}
+        <nav class="art-collegati solo-pagina" aria-labelledby="collegati-t">
+          <h2 id="collegati-t">Articoli citati in questo testo</h2>
+          <ul>{% for c in pagina.collegati %}<li><a href="{{ c.url }}">{{ c.etichetta }}</a>{% if c.rubrica %} <span>{{ c.rubrica }}</span>{% endif %}</li>{% endfor %}</ul>
+        </nav>
+        {% endif %}
         {% if pagina and pagina.nav %}
         <nav class="art-nav solo-pagina" aria-label="Articoli vicini">
           {% if pagina.nav.prec %}<a rel="prev" href="/{{ pagina.atto_slug }}/art-{{ pagina.nav.prec }}">← Art. {{ pagina.nav.prec|replace('-', ' ') }}</a>{% else %}<span></span>{% endif %}

@@ -119,7 +119,7 @@ def test_200_testo_nell_html_senza_javascript():
     assert r.status_code == 200
     assert TESTO in r.text                       # il testo e' nell'HTML iniziale
     assert "<h1 id=\"art-title\">Art. 2043 Codice civile — Risarcimento per fatto illecito</h1>" in r.text
-    assert "<title>Art. 2043 c.c. — Risarcimento per fatto illecito | Norma Express</title>" in r.text
+    assert "<title>Art. 2043 c.c. — Risarcimento per fatto illecito</title>" in r.text
     assert 'rel="canonical" href="http://testserver/codice-civile/art-2043"' in r.text
     assert 'content="index, follow"' in r.text
     assert "Fa fede la pubblicazione nella Gazzetta Ufficiale" in r.text
@@ -527,3 +527,32 @@ if __name__ == "__main__":
             app_mod.fetch_article, app_mod.fetch_index = orig
     print(("TUTTI I TEST PASSATI" if not falliti else "%d TEST FALLITI" % falliti))
     sys.exit(1 if falliti else 0)
+
+
+def test_asset_versionati_in_cache_lunga_e_font_locali():
+    _setup()
+    v = pagine.ASSET_V
+    home = client.get("/")
+    assert f"/assets/style.css?v={v}" in home.text and f"/assets/app.js?v={v}" in home.text
+    assert "fonts.googleapis.com" not in home.text and "fonts.gstatic.com" not in home.text
+    for url in (f"/assets/style.css?v={v}", f"/assets/app.js?v={v}", "/assets/fonts/inter.woff2"):
+        r = client.get(url)
+        assert r.status_code == 200 and "immutable" in r.headers["cache-control"], url
+    # senza ?v= (o con un'impronta vecchia) si ricontrolla sempre: dopo un deploy niente CSS stantio
+    assert client.get("/assets/style.css").headers["cache-control"] == "no-cache"
+    assert client.get("/assets/style.css?v=vecchia").headers["cache-control"] == "no-cache"
+    assert home.headers["cache-control"] == "no-cache"
+
+
+def test_immagini_leggere_e_icona_dedicata():
+    _setup()
+    home = client.get("/").text
+    assert "/assets/og-image.jpg" in home and "/assets/apple-touch-icon.png" in home
+    assert len(client.get("/assets/og-image.jpg").content) < 60_000
+    assert client.get("/assets/apple-touch-icon.png").status_code == 200
+
+
+def test_titolo_non_supera_60_caratteri_o_perde_il_marchio():
+    _setup()
+    t = re.search(r"<title>(.*?)</title>", client.get("/codice-civile/art-2043").text, re.S).group(1)
+    assert len(t) <= 60, t

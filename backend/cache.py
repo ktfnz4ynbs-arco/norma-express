@@ -95,11 +95,24 @@ class Store:
                 chiave TEXT PRIMARY KEY, gruppo TEXT, sotto TEXT, json TEXT,
                 sha TEXT, status TEXT, fetched_at REAL, changed_at REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS voci_gruppo ON voci(gruppo, status)")
+        self._ultima_potatura = 0.0
+        self.potatura()
 
     def _db(self):
         c = sqlite3.connect(self.path, timeout=10)
         c.row_factory = sqlite3.Row
         return c
+
+    def potatura(self, adesso: Optional[float] = None) -> int:
+        """Toglie le voci piu' vecchie di STALE_MAX: oltre quella soglia non si servono
+        piu' (nemmeno come copia vecchia), quindi occupavano solo spazio sul volume
+        (che si paga a GB). Gira all'avvio e al piu' ogni 6 ore, durante una scrittura."""
+        adesso = adesso or time.time()
+        self._ultima_potatura = adesso
+        with self._db() as c:
+            n = c.execute("DELETE FROM voci WHERE fetched_at < ?",
+                          (adesso - STALE_MAX,)).rowcount
+        return n
 
     # ------------------------------------------------------------------ lettura
     def _row(self, chiave: str) -> Optional[sqlite3.Row]:
@@ -114,6 +127,8 @@ class Store:
     # ---------------------------------------------------------------- scrittura
     def _save(self, chiave, gruppo, sotto, status, data):
         now = time.time()
+        if now - self._ultima_potatura > 6 * 3600:
+            self.potatura(now)
         js = json.dumps(data, ensure_ascii=False) if data is not None else None
         sha = hashlib.sha256(js.encode()).hexdigest() if js else None
         with self._db() as c:

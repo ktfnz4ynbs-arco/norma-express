@@ -370,3 +370,17 @@ def test_sintesi_vuota_per_errore_momentaneo_non_resta_a_lungo(monkeypatch):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_potatura_toglie_solo_le_voci_oltre_la_soglia():
+    import cache, time, tempfile
+    from pathlib import Path
+    cache.reset(Path(tempfile.mkdtemp(prefix="ne-pot-")) / "c.sqlite", interval=0.0)
+    st = cache.store()
+    st._save("vecchia", "g", "1", cache.OK, {"a": 1})
+    st._save("recente", "g", "2", cache.OK, {"a": 2})
+    with st._db() as c:
+        c.execute("UPDATE voci SET fetched_at=? WHERE chiave='vecchia'",
+                  (time.time() - cache.STALE_MAX - 10,))
+    assert st.potatura() == 1
+    assert st._row("vecchia") is None and st._row("recente") is not None

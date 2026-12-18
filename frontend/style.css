@@ -1,3 +1,9 @@
+/* Font self-hosted (subset latino, variabili): nessuna richiesta a terzi, niente IP
+   dei visitatori a Google (GDPR), niente CSS bloccante. */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400 700; font-display: swap;
+  src: url(/assets/fonts/inter.woff2) format("woff2"); }
+@font-face { font-family: "Fraunces"; font-style: normal; font-weight: 500 700; font-display: swap;
+  src: url(/assets/fonts/fraunces.woff2) format("woff2"); }
 :root {
   color-scheme: light dark;
   --navy-900: #0e1c38;
@@ -575,3 +581,23 @@ body.pagina-articolo .brand-mark svg { width: 20px; height: 20px; }
 .codici-lista a:hover { border-color: var(--gold); }
 body.has-results .codici, body.embed .codici { display: none; }
 @media (max-width: 640px) { .hub { padding: 18px 16px; } .hub h1 { font-size: 22px; } }
+
+/* Azioni sull'articolo: copia citazione, stampa */
+.art-azioni { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; }
+.src-btn { background: none; border: 0; border-bottom: 2px solid var(--gold-soft); cursor: pointer; font-family: inherit; }
+.src-btn:focus-visible, .src-link:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.copia-esito { margin-top: 18px; font-size: 13.5px; color: var(--ink-soft, var(--ink-faint)); min-height: 1em; }
+
+/* Stampa / PDF: solo la norma, con fonte e data. Niente hero, ricerca, schede di terzi. */
+@media print {
+  body { background: #fff; color: #000; }
+  .hero, .search-panel, .context-nav, #status, #results-ist, .breadcrumb, .art-nav, .art-azioni,
+  .art-vigenza, #card-index, #card-sintesi, #card-fonti, #card-banche, #card-genesi,
+  #card-domande, #about, #codici, .site-foot, .hub, #stato-ricerca, #disclaimer { display: none !important; }
+  #results { display: block !important; }
+  .card { box-shadow: none; border: 0; padding: 0; animation: none; break-inside: avoid-page; }
+  .card-article::before { display: none; }
+  .article-text { font-size: 12pt; line-height: 1.5; }
+  .card-article::after { content: "Stampato da Norma Express il " attr(data-stampa) "."; display: block;
+    margin-top: 12pt; font-size: 9pt; color: #444; }
+}

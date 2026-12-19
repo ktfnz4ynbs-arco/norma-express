@@ -207,6 +207,7 @@ async function mostraRisultati(payload, art, scroll, fontiPromise, seq) {
   try {
     if (!scroll && art.article) renderVigenza(art.article);   // pagina: il resto e' gia' nell'HTML
     currentLabel = art.label || "";
+    caricaGiuriDb(payload, seq);     // indipendente: non aspetta ne' blocca le fonti web
     $("#sintesi-body").innerHTML =
       '<div class="digest"><div class="digest-unified provisional"><span class="spinner" aria-hidden="true"></span>Sto sintetizzando interpretazione e giurisprudenza…</div>' +
       '<p class="verify-cap" hidden>Ogni passaggio riporta la fonte <strong>[n]</strong>: clicca per verificarlo.</p></div>';
@@ -347,7 +348,7 @@ function fillSintesi(sintesi, hasSources, brocardi, stato) {
     }
   }
   const bro = brocardi || {};
-  if (bro.massime && bro.massime.length) {
+  if (bro.massime && bro.massime.length && !giuriDbOk) {
     const blocks = bro.massime.map((m) => `
       <div class="massima">
         <span class="massima-ref">${esc(m.ref || "Massima")}</span>
@@ -733,3 +734,94 @@ window.addEventListener("beforeprint", () => {
   const c = $("#card-article");
   if (c) c.dataset.stampa = new Date().toLocaleDateString("it-IT");
 });
+
+
+/* ---- Giurisprudenza e orientamento (Brocardi + massime della Cassazione) ----
+   Parte da sola e in parallelo: se la ricerca web e' bloccata o lenta, questo blocco
+   compare lo stesso; se e' LUI a essere lento, il resto non cambia (tetto di 11 s). */
+let giuriDbOk = false;
+
+function caricaGiuriDb(payload, seq) {
+  const card = $("#card-giuridb"), body = $("#giuridb-body");
+  giuriDbOk = false;
+  card.classList.remove("hidden");
+  body.innerHTML = '<p class="digest-note"><span class="spinner" aria-hidden="true"></span> Leggo le massime della Cassazione…</p>';
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 11000);
+  fetch("/api/giurisprudenza", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload), signal: ctrl.signal,
+  }).then((r) => r.json()).then((d) => {
+    if (seq !== undefined && seq !== searchSeq) return;
+    renderGiuriDb(d, payload, seq);
+  }).catch(() => {
+    if (seq !== undefined && seq !== searchSeq) return;
+    giuriDbMessaggio("Le massime non sono arrivate in tempo. Il resto della ricerca non cambia: riprova tra qualche secondo.", payload, seq, true);
+  }).finally(() => clearTimeout(timer));
+}
+
+function giuriDbMessaggio(testo, payload, seq, riprova) {
+  const body = $("#giuridb-body");
+  body.innerHTML = `<p class="digest-note">${esc(testo)}</p>` +
+    (riprova ? '<button type="button" class="src-link src-btn" id="giuridb-riprova">Riprova</button>' : "");
+  const b = $("#giuridb-riprova");
+  if (b) b.addEventListener("click", () => caricaGiuriDb(payload, seq));
+}
+
+const STATI_GIURIDB = {
+  atto_non_coperto: "Per questo atto non c'è una scheda di giurisprudenza nella banca dati. Le fonti web qui sotto restano valide.",
+  articolo_non_trovato: "Non trovo questo articolo nella banca dati di giurisprudenza.",
+  nessun_articolo: "Nessun articolo dei codici ha una rubrica che corrisponda a questo argomento. Prova con il numero dell'articolo (es. «art 595 c.p.»).",
+  non_disponibile: "La banca dati di giurisprudenza non risponde in questo momento.",
+};
+
+function renderGiuriDb(d, payload, seq) {
+  const body = $("#giuridb-body");
+  if (!d.ok) { giuriDbMessaggio(d.error || "Errore nella lettura delle massime.", payload, seq, false); return; }
+  if (!d.articoli || !d.articoli.length) {
+    if (d.stato === "in_corso" || d.stato === "in_preparazione") {
+      giuriDbMessaggio(d.stato === "in_preparazione"
+        ? "Sto preparando l'indice della banca dati (solo dopo un riavvio del servizio): riprova tra qualche secondo."
+        : "La lettura è in corso e richiede qualche secondo in più. Il resto della ricerca non cambia.", payload, seq, true);
+    } else {
+      giuriDbMessaggio(STATI_GIURIDB[d.stato] || STATI_GIURIDB.non_disponibile, payload, seq,
+        d.stato === "non_disponibile");
+    }
+    if (d.stato === "atto_non_coperto" || d.stato === "nessun_articolo") $("#card-giuridb").classList.add("hidden");
+    return;
+  }
+  giuriDbOk = d.articoli.some((a) => a.massime && a.massime.length);
+  if (giuriDbOk) $("#massime-body").innerHTML = "";     // niente duplicati dal vecchio blocco
+  const fonti = new Map();                                // url -> n
+  const cita = (url) => { if (!fonti.has(url)) fonti.set(url, fonti.size + 1); return fonti.get(url); };
+  const parti = d.articoli.map((a) => {
+    const sintesi = (a.sintesi || []).map((s) => {
+      const n = cita(s.url);
+      return `<li><strong>${esc(s.titolo)}.</strong> ${esc(s.text)} <a class="cite" href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.fonte)}">[${n}]</a></li>`;
+    }).join("");
+    const mass = (a.massime || []).map((m) => `
+      <div class="massima${m.su ? " massima-su" : ""}">
+        <span class="massima-ref">${esc(m.estremi || m.ref || "Massima")}${m.su ? " · Sezioni Unite" : ""}</span>
+        <p>${esc(m.text)}</p>
+        <a class="sum-link" href="${esc(m.url)}" target="_blank" rel="noopener">Testo e provenienza della massima →</a>
+      </div>`).join("");
+    const latino = (a.brocardi || []).length
+      ? `<p class="giuridb-brocardi"><strong>Brocardi:</strong> ` +
+        a.brocardi.map((b) => `<a href="${esc(b.url)}" target="_blank" rel="noopener">${esc(b.latino)}</a>${b.it ? " (" + esc(b.it) + ")" : ""}`).join(" · ") + "</p>"
+      : "";
+    const agg = a.aggiornato_al ? ` · scheda aggiornata al ${esc(a.aggiornato_al)}` : "";
+    return `<section class="giuridb-art">
+      <h3><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.label)}${a.rubrica ? " — " + esc(a.rubrica) : ""}</a></h3>
+      <p class="giuridb-meta">${a.massime.length} di ${a.pertinenti} massime${d.tema ? " pertinenti" : ""} mostrate${agg}</p>
+      ${sintesi ? `<ul class="giuridb-sintesi">${sintesi}</ul>` : ""}
+      ${latino}
+      ${mass ? `<p class="block-title massime-title">Massime${d.tema ? " pertinenti a «" + esc(d.tema) + "»" : ""}</p>${mass}` : '<p class="digest-note">Nessuna massima pertinente a questo argomento tra quelle esaminate.</p>'}
+    </section>`;
+  }).join("");
+  const elenco = [...fonti.keys()].map((u, i) => `<li><span class="fonte-n">[${i + 1}]</span> <a href="${esc(u)}" target="_blank" rel="noopener">${esc(u.replace(/^https?:\/\/(www\.)?/, ""))}</a></li>`).join("");
+  const nota = d.stato === "parziale"
+    ? '<p class="digest-note">Alcune schede sono ancora in lettura: ricarica tra qualche secondo per vederle tutte.</p>' : "";
+  body.innerHTML = parti + nota +
+    `<details class="giuridb-fonti"><summary>Fonti citate (${fonti.size})</summary><ul class="fonti-list numbered">${elenco}</ul></details>` +
+    '<p class="verify-cap">Estratti dalle massime e dalle schede di Brocardi.it, con link alla fonte. Non sono un parere né un giudizio sulla solidità dell\'orientamento: verifica le sentenze.</p>';
+}

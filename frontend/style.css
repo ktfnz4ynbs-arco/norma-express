@@ -601,3 +601,17 @@ body.has-results .codici, body.embed .codici { display: none; }
   .card-article::after { content: "Stampato da Norma Express il " attr(data-stampa) "."; display: block;
     margin-top: 12pt; font-size: 9pt; color: #444; }
 }
+
+/* Giurisprudenza e orientamento (Brocardi + Cassazione) */
+.giuridb-art + .giuridb-art { margin-top: 22px; padding-top: 18px; border-top: 1px dashed var(--line-strong); }
+.giuridb-art h3 { font-size: 17px; margin: 0 0 4px; }
+.giuridb-art h3 a { color: var(--navy); text-decoration: none; border-bottom: 1px solid var(--gold-soft); }
+.giuridb-meta { margin: 0 0 10px; font-size: 13px; color: var(--ink-soft); }
+.giuridb-sintesi { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 8px; font-size: 14.5px; line-height: 1.6; }
+.giuridb-brocardi { font-size: 14px; color: var(--ink-soft); margin: 4px 0 8px; }
+.giuridb-brocardi a { color: var(--navy); }
+.massima-su { border-left-color: var(--gold); }
+.giuridb-fonti { margin-top: 14px; font-size: 13.5px; }
+.giuridb-fonti summary { cursor: pointer; color: var(--navy); font-weight: 600; }
+.giuridb-fonti .fonti-list { margin-top: 8px; }
+@media print { #card-giuridb { display: none !important; } }

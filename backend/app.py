@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+import brocardi
 import cache
 import catalogo
 import enrich
@@ -41,6 +42,7 @@ from normattiva import fetch_article, fetch_index, resolve_law
 # resta solo come ultima risorsa se Normattiva non risponde, ed e' dichiarata tale.
 # ARTICOLO_FRESCO_ORE=0 => sempre in diretta (nessuna copia).
 log = logging.getLogger("norma-express")
+BRO_DEADLINE = float(os.environ.get("BROCARDI_API_DEADLINE", "9"))
 FRESCO_RICERCA = float(os.environ.get("ARTICOLO_FRESCO_ORE", "24")) * 3600
 
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
@@ -82,6 +84,14 @@ class EnrichReq(BaseModel):
 class DomandaReq(BaseModel):
     query: str = ""      # contesto: etichetta articolo (es. "Art. 2043 c.c.")
     domanda: str = ""
+
+
+@app.on_event("startup")
+def _all_avvio():
+    # Indice di Brocardi (indirizzi esatti degli articoli, rubriche) in un thread: la prima
+    # ricerca non lo aspetta e l'apertura del sito non ritarda.
+    if os.environ.get("BROCARDI_WARM", "1") == "1":
+        brocardi.riscalda()
 
 
 @app.get("/api/health")
@@ -332,6 +342,26 @@ def fonti(q: Query):
                       "gratuite e vanno verificate. Il testo dell'articolo è tratto da "
                       "Normattiva. Questo strumento non costituisce parere legale.",
     }
+
+
+@app.post("/api/giurisprudenza")
+def giurisprudenza_db(q: Query):
+    """Banca dati giurisprudenziale (Brocardi + massime della Cassazione) per l'articolo o,
+    se la ricerca e' per argomento, per gli articoli le cui rubriche lo riguardano.
+
+    NON BLOCCA: tetto di tempo fisso; se Brocardi e' lento la risposta dice `in_corso` e la
+    lettura prosegue in background (la richiesta dopo e' immediata). Indipendente da
+    /api/fonti: se i motori di ricerca sono bloccati questo blocco funziona lo stesso."""
+    ref, label = _resolve_ref(q)
+    if not (q.query or "").strip() and not (ref and ref.articolo):
+        return {"ok": False, "error": "Inserisci un articolo di legge o una richiesta."}
+    try:
+        out = brocardi.pacchetto(ref, q.query or label, deadline=BRO_DEADLINE)
+    except Exception:
+        log.exception("giurisprudenza")
+        out = {"fonte": "Brocardi.it", "stato": "non_disponibile", "articoli": []}
+    out["ok"] = True
+    return out
 
 
 @app.post("/api/lavori")

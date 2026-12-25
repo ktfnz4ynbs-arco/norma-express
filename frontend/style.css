@@ -472,7 +472,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 
 /* --- Modalità incorporata (?embed=1) ---
    Usata quando l'app è mostrata in un iframe dentro un'altra applicazione
-   (es. la scheda "Fonti Normattiva" di Athena): nasconde il brand
+   (es. la scheda "Fonti Normattiva" di Astrea): nasconde il brand
    e compatta il hero, lasciando ricerca + risultati. */
 body.embed .brand { display: none; }
 body.embed .hero { padding-top: 22px; padding-bottom: 22px; }
@@ -677,8 +677,8 @@ body.ctx-atti .about, body.ctx-atti .codici { display: none; }
 /* In embed il pannello stava fuori dal bordo dell'hero (overflow nascosto): si tagliava. */
 body.embed .search-panel { margin-bottom: 0; }
 
-/* --- Dentro Athena: stessi colori dell'app che ospita, niente testata propria.
-   Si attiva solo dopo il saluto di Athena (vedi atti.js). I valori sono i token di Athena. */
+/* --- Dentro Astrea: stessi colori dell'app che ospita, niente testata propria.
+   Si attiva solo dopo il saluto di Astrea (vedi atti.js). I valori sono i token di Astrea. */
 html[data-athena] { --navy: #24336e; --navy-700: #24336e; --navy-800: #24336e; --gold: #34489e; --gold-2: #34489e; --gold-soft: #cddbeb;
   --bg: #e3eef9; --bg-2: #eef4fb; --surface: #fff; --ink: #141a2e; --ink-soft: #44506b; --ink-faint: #57627d; --line: #cddbeb; --line-strong: #b4c6dc;
   --official: #1f7a4d; --official-bg: #e7f3ec; --web: #7d5f17; --web-bg: #f6efe0; --radius: 8px; --shadow: none; --shadow-lg: none; --shadow-sm: none;

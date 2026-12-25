@@ -220,17 +220,17 @@ Progetto completo: `docs/design-pagine-articolo.md`. URL `/{atto}/art-{n}` (es.
 Terza scheda dell'app (`?vista=atti`, `?atto=<id>`): la richiesta a parole, o la norma cercata, porta al
 modello; si compila e si scarica in RTF, si copia o si stampa.
 - `frontend/atti-modelli.js`: catalogo `ATTI` e funzioni pure (abbinamento, scadenza, testo, RTF), usato
-  anche dai test (`node --test frontend-test/*.test.js`). `frontend/atti.js`: interfaccia e ponte con Athena.
+  anche dai test (`node --test frontend-test/*.test.js`). `frontend/atti.js`: interfaccia e ponte con Astrea.
 - **Niente AI e niente dati personali al server**: abbinamento e testo si fanno nel browser. Al backend si
   chiede solo se la norma citata e' abrogata (`/api/articolo`). I dati stanno in `sessionStorage`.
 - `norme[].letto` = data in cui il testo vigente e' stato riletto davvero: senza data la scheda scrive
   "da rileggere prima dell'invio". Non metterla a memoria. Al 2026-12-25 mancano: 10-bis e 22 L. 241/1990,
   1 D.P.R. 1199/1971, 203 C.d.S., 42-bis D.Lgs. 151/2001, 33 L. 104/1992, 69 O.P., 133 e 135-bis cod. consumo.
 - I termini (`termine`) si contano a giorni pieni, giorno iniziale escluso; i festivi si segnalano, non si prorogano.
-- **Ponte con Athena** (postMessage, contratto scritto in testa alla sezione di `atti.js`): messaggi accettati
+- **Ponte con Astrea** (postMessage, contratto scritto in testa alla sezione di `atti.js`): messaggi accettati
   solo da `ORIGINI`; il testo dell'atto parte solo su clic e solo verso quell'origine. Dopo il saluto la pagina
-  prende i colori di Athena (`html[data-athena]`) e comunica la propria altezza. Se cambia l'indirizzo di Athena
-  va aggiornato `ORIGINI`. Cambiare il contratto solo insieme ad Athena.
+  prende i colori di Astrea (`html[data-athena]`) e comunica la propria altezza. Se cambia l'indirizzo di Astrea
+  va aggiornato `ORIGINI`. Cambiare il contratto solo insieme ad Astrea.
 
 ## Velocita' + fase 2 "rete interna" (2026-12-03)
 Misure in produzione PRIMA: `/api/fonti` 20 s con **zero** risultati (motori scrapati

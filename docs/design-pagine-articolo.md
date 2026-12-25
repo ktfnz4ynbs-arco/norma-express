@@ -207,7 +207,7 @@ Ordine nella pagina, tutto nell'HTML iniziale salvo dove indicato:
   ne esce un articolo con slug valido → **302** a `/codice-civile/art-2043`. Altrimenti
   la SPA come oggi (con `noindex`, già in place). 302 e non 301: è una ricerca, non un
   indirizzo permanente.
-- `?embed=1` resta sulla SPA (l'iframe di POL·PEN Assistant non cambia).
+- `?embed=1` resta sulla SPA (l'iframe di Athena non cambia).
 - Ricerca dalla search card: se `/api/articolo` restituisce un articolo, la risposta
   include `page_url` e `app.js` naviga lì (`location.assign`); indice e richieste
   libere restano nella SPA.

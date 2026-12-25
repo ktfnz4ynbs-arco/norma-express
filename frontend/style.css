@@ -478,7 +478,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 
 /* --- Modalità incorporata (?embed=1) ---
    Usata quando l'app è mostrata in un iframe dentro un'altra applicazione
-   (es. la scheda "Fonti Normattiva" di POL·PEN Assistant): nasconde il brand
+   (es. la scheda "Fonti Normattiva" di Athena): nasconde il brand
    e compatta il hero, lasciando ricerca + risultati. */
 body.embed .brand { display: none; }
 body.embed .hero { padding-top: 22px; padding-bottom: 22px; }

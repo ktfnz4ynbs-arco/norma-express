@@ -161,7 +161,7 @@ body {
 }
 
 .examples { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.examples > span { color: var(--ink-faint); font-size: 12.5px; font-weight: 500; text-transform: uppercase; letter-spacing: .05em; }
+.examples > span { color: var(--ink-faint); font-size: 13px; font-weight: 500; }
 .chip {
   border: 1px solid var(--line-strong); background: var(--surface); color: var(--navy);
   font: inherit; font-size: 13px; font-weight: 500; padding: 6px 13px; border-radius: 20px; cursor: pointer;
@@ -201,12 +201,14 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 .card {
   background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius); box-shadow: var(--shadow); padding: 24px 26px;
-  animation: rise .45s var(--ease) both;
 }
-.card:nth-child(2) { animation-delay: .06s; }
-.card:nth-child(3) { animation-delay: .12s; }
-@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+/* Il movimento risponde a un gesto, non al caricamento della pagina: le schede
+   entravano a cascata ogni volta, anche aprendo un articolo da un link, dove
+   non era cambiato nulla. Ora la dissolvenza c'e' solo quando arrivano i
+   risultati di una ricerca, ed e' una sola, sul blocco che cambia. */
+.results.appena-arrivati, .about.appena-arrivati { animation: appari .24s var(--ease) both; }
+@keyframes appari { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
 .card-article { border-top: 3px solid var(--gold); }
 
@@ -223,8 +225,8 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
   margin: 7px 0 0; color: var(--navy); letter-spacing: -.01em; line-height: 1.2;
 }
 .badge {
-  display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em;
-  text-transform: uppercase; padding: 4px 10px; border-radius: 20px;
+  display: inline-block; font-size: 12px; font-weight: 600;
+  padding: 4px 10px; border-radius: 20px;
 }
 .badge-official { color: var(--official); background: var(--official-bg); }
 .badge-web { color: var(--web); background: var(--web-bg); }
@@ -282,8 +284,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 .panel-body { display: flex; flex-direction: column; gap: 18px; }
 
 .block-title {
-  font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
-  color: var(--ink-faint); margin: 0 0 4px;
+  font-size: 13px; font-weight: 600; color: var(--ink-faint); margin: 0 0 4px;
 }
 
 /* finestra con la SINTESI UNICA di tutte le fonti */
@@ -314,10 +315,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
   margin-top: 14px; border-top: 1px solid var(--line); padding-top: 13px;
 }
-.ist-portali-label {
-  font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
-  color: var(--ink-faint);
-}
+.ist-portali-label { font-size: 13px; font-weight: 600; color: var(--ink-faint); }
 .ist-portali a { color: var(--navy); font-weight: 600; font-size: 13.5px; text-decoration: none; }
 .ist-portali a:hover { text-decoration: underline; text-underline-offset: 2px; }
 
@@ -325,8 +323,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 .index-hint { margin: 0 0 16px; font-size: 13.5px; color: var(--ink-soft); }
 .index-group + .index-group { margin-top: 14px; }
 .index-part {
-  margin: 0 0 8px; font-size: 12px; font-weight: 700; letter-spacing: .04em;
-  text-transform: uppercase; color: var(--gold-2);
+  margin: 0 0 8px; font-size: 13.5px; font-weight: 600; color: var(--gold-2);
   border-bottom: 1px solid var(--line); padding-bottom: 6px;
 }
 .voci { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -426,8 +423,8 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
   animation: rise .35s var(--ease) both;
 }
 .massima-ref {
-  display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .03em;
-  text-transform: uppercase; color: var(--official); margin-bottom: 5px;
+  display: inline-block; font-size: 13px; font-weight: 600;
+  color: var(--official); margin-bottom: 5px;
 }
 .massima p { margin: 0 0 7px; font-size: 14px; line-height: 1.6; color: var(--ink); }
 
@@ -436,10 +433,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 @media (prefers-color-scheme: dark) { .m-abrogato { color: #ffb4a8; background: #3a1512; border-color: #5a201a; } }
 
 .banche { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 16px; }
-.banche-label {
-  font-size: 11.5px; color: var(--ink-faint); margin: 0 0 10px; font-weight: 700;
-  text-transform: uppercase; letter-spacing: .05em;
-}
+.banche-label { font-size: 13px; color: var(--ink-faint); margin: 0 0 10px; font-weight: 600; }
 .banche-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .banche-links a {
   display: inline-flex; align-items: center; font-size: 13.5px; color: var(--navy);
@@ -615,3 +609,13 @@ body.has-results .codici, body.embed .codici { display: none; }
 .giuridb-fonti summary { cursor: pointer; color: var(--navy); font-weight: 600; }
 .giuridb-fonti .fonti-list { margin-top: 8px; }
 @media print { #card-giuridb { display: none !important; } }
+
+/* -------------------------------------------- CHI CHIEDE MENO MOVIMENTO
+   In fondo al foglio di proposito: queste regole devono vincere su quelle
+   che annullano, e a parita' di specificita' vince l'ultima scritta. */
+@media (prefers-reduced-motion: reduce) {
+  .results.appena-arrivati,
+  .about.appena-arrivati,
+  .hit-sum,
+  .massima { animation: none; }
+}

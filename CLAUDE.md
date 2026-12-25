@@ -134,6 +134,30 @@ REALI (fixture = estratti in `fixtures/brocardi_*.html`).
   `--ink-faint` e' gia' al minimo leggibile (4,5:1) su tutti gli sfondi: non schiarirlo.
 - **Campi** a 16px (sotto, Safari su iPhone ingrandisce la pagina) e griglie con `minmax(0, ...)`.
 
+### Come si scrive nell'interfaccia (2026-12-25)
+I testi del sito seguono la skill `scrittura-umana` e quella di frontend design. In pratica:
+- **Niente terna col punto a mezza altezza** (`A · B · C`) come sottotitolo o occhiello: era
+  il tic piu' visibile, in cima alla home. Il punto resta solo dove separa due dati veri.
+- **Etichette in lettere normali.** Nessun `text-transform: uppercase` nel foglio di stile:
+  gli occhielli dicono la stessa cosa senza gridarla. Se ne serve uno nuovo, 13px/600, tondo.
+- **Niente voci di elenco che attaccano in grassetto** seguito da due punti. Fanno eccezione
+  le etichette di Brocardi (`Ratio legis`, `Spiegazione`, `Orientamento`): li' distinguono
+  tipi di contenuto diversi, quindi sono informazione, non decorazione.
+- **Trattino lungo** solo nei titoli di pagina e dove separa label e rubrica di un articolo,
+  mai come pausa retorica in una frase.
+- **L'interfaccia parla come interfaccia**: "Nessun passaggio pertinente", non "Non ho trovato".
+  Un messaggio di vuoto dice anche cosa si puo' fare.
+
+### Movimento (2026-12-25)
+- **Si muove cio' che e' cambiato, non la pagina che si apre.** Le schede entravano a cascata
+  (`rise` + `nth-child` delay) a ogni caricamento, anche aprendo un articolo da un link, dove
+  non era successo niente. Ora c'e' **una sola dissolvenza**, sul blocco dei risultati, e solo
+  quando arrivano da una ricerca: classe `appena-arrivati` messa da `segnalaArrivo()` e tolta a
+  fine animazione, cosi' la ricerca successiva la rifa.
+- **`prefers-reduced-motion`** vale anche per lo scorrimento: `portaInVista()` passa a `auto`.
+  Le regole che annullano le animazioni stanno **in fondo** a `style.css`: a parita' di
+  specificita' vince l'ultima scritta, e prima stavano sopra, quindi non annullavano nulla.
+
 ## Genesi della norma: contesto separato richiamato quando serve (2026-11-04)
 Richiesta utente: distinguere **disegno di legge · lavori preparatori · emendamenti ·
 legge approvata**, in un contesto a parte che si apra quando l'argomento lo merita

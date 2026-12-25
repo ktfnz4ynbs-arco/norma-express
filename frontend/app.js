@@ -97,6 +97,27 @@ formStruct.addEventListener("submit", (e) => {
 // --- Core ---
 const statusEl = $("#status");
 const resultsEl = $("#results");
+
+/* Chi ha chiesto meno movimento al sistema lo ottiene anche qui: lo
+   scorrimento "smooth" restava morbido comunque, perche' era scritto nel
+   codice e non nel foglio di stile. */
+const menoMovimento = () => {
+  try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; }
+  catch (e) { return false; }
+};
+const portaInVista = (el) => {
+  if (!el) return;
+  el.scrollIntoView({ behavior: menoMovimento() ? "auto" : "smooth", block: "start" });
+};
+/* La dissolvenza segnala che e' arrivato qualcosa di nuovo, quindi va rimessa
+   a ogni ricerca: la classe si toglie a fine animazione. */
+const segnalaArrivo = (el) => {
+  if (!el || menoMovimento()) return;
+  el.classList.remove("appena-arrivati");
+  void el.offsetWidth;                       // forza il riavvio dell'animazione
+  el.classList.add("appena-arrivati");
+  el.addEventListener("animationend", () => el.classList.remove("appena-arrivati"), { once: true });
+};
 let currentLabel = "";
 
 // Approfondimento: domande sull'argomento
@@ -222,7 +243,8 @@ async function mostraRisultati(payload, art, scroll, fontiPromise, seq) {
     statusEl.classList.add("hidden");
     resultsEl.hidden = false;
     document.body.classList.add("has-results");
-    if (scroll) resultsEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    segnalaArrivo(resultsEl);
+    if (scroll) portaInVista(resultsEl);
 
     // FASE 2 — le fonti (interpretazione + giurisprudenza), elenco combinato
     const fonti = await (fontiPromise || postJson("/api/fonti", payload));
@@ -282,7 +304,8 @@ async function runIstituzionali(query) {
     statusEl.classList.add("hidden");
     $("#results-ist").hidden = false;
     document.body.classList.add("has-results");
-    $("#results-ist").scrollIntoView({ behavior: "smooth", block: "start" });
+    segnalaArrivo($("#results-ist"));
+    portaInVista($("#results-ist"));
   } catch (err) {
     showStatus('<span class="error-box">Impossibile contattare il server. Riprova.</span>', true);
   } finally {
@@ -538,8 +561,8 @@ async function askQuestion(domanda) {
     const risposta = html
       ? `<div class="digest"><p class="block-title">Risposta dalle fonti</p><div class="digest-unified">${html}</div></div>`
       : notaVuoto(d.ricerca && d.ricerca.stato, fonti
-        ? "Non ho trovato un passaggio pertinente. Prova a riformulare o consulta le fonti qui sotto."
-        : "Non ho trovato fonti per questa domanda. Prova a riformularla.");
+        ? "Nessun passaggio pertinente. Prova a riformulare la domanda, o consulta le fonti qui sotto."
+        : "Nessuna fonte per questa domanda. Prova a riformularla.");
     box.innerHTML = `<div class="risposta">
       <p class="domanda-eco">« ${esc(domanda)} »</p>
       ${risposta}
@@ -770,7 +793,7 @@ function giuriDbMessaggio(testo, payload, seq, riprova) {
 
 const STATI_GIURIDB = {
   atto_non_coperto: "Per questo atto non c'è una scheda di giurisprudenza nella banca dati. Le fonti web qui sotto restano valide.",
-  articolo_non_trovato: "Non trovo questo articolo nella banca dati di giurisprudenza.",
+  articolo_non_trovato: "Questo articolo non e' nella banca dati di giurisprudenza.",
   nessun_articolo: "Nessun articolo dei codici ha una rubrica che corrisponda a questo argomento. Prova con il numero dell'articolo (es. «art 595 c.p.»).",
   non_disponibile: "La banca dati di giurisprudenza non risponde in questo momento.",
 };
@@ -781,7 +804,7 @@ function renderGiuriDb(d, payload, seq) {
   if (!d.articoli || !d.articoli.length) {
     if (d.stato === "in_corso" || d.stato === "in_preparazione") {
       giuriDbMessaggio(d.stato === "in_preparazione"
-        ? "Sto preparando l'indice della banca dati (solo dopo un riavvio del servizio): riprova tra qualche secondo."
+        ? "Indice della banca dati in preparazione: succede dopo un riavvio del servizio. Riprova tra qualche secondo."
         : "La lettura è in corso e richiede qualche secondo in più. Il resto della ricerca non cambia.", payload, seq, true);
     } else {
       giuriDbMessaggio(STATI_GIURIDB[d.stato] || STATI_GIURIDB.non_disponibile, payload, seq,

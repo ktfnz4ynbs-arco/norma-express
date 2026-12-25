@@ -185,7 +185,7 @@
                     {app:"athena", tipo:"apri", vista:"norma"|"atti", q, richiesta, atto}
      qui -> Astrea: {app:"norma-express", tipo:"pronto"|"altezza"|"scorri"|"vista"|"atto"}
      Il testo dell'atto va SOLO a un'origine in elenco e solo su clic dell'utente. */
-  const ORIGINI = /^(https:\/\/(astrea-assistente|athena-assistente|dap-assistant)\.vercel\.app|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
+  const ORIGINI = /^(https:\/\/(astrea-assistente|athena-assistente|dap-assistant)\.vercel\.app|https:\/\/astrea-assistente\.up\.railway\.app|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
   const incorporata = window.parent !== window;
   var ospite = "";
   function invia(m, dove) { if (incorporata) window.parent.postMessage(Object.assign({ app: "norma-express" }, m), dove || "*"); }

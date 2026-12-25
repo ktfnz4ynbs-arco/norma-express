@@ -61,7 +61,7 @@
         </span>
         <div class="brand-text">
           {% if doc %}<p class="brand-title"><a href="/">Norma Express</a></p>{% else %}<h1 class="brand-title">Norma Express</h1>{% endif %}
-          <p class="tagline">Articolo · Interpretazione · Giurisprudenza, in pochi secondi</p>
+          <p class="tagline">Il testo vigente degli articoli di legge, con le fonti che li interpretano</p>
         </div>
       </header>
 
@@ -131,7 +131,7 @@
             <input id="qi" name="qi" type="text" placeholder="Es. «riforma Cartabia», «salario minimo», «rifiuti Lombardia»" />
             <button type="submit" class="go">Cerca</button>
           </div>
-          <p class="ist-hint">Cerca su tre fonti istituzionali: <strong>Gazzetta Ufficiale</strong>, <strong>lavori parlamentari</strong> sulle proposte di legge e <strong>motore federato regionale</strong> di Normattiva.</p>
+          <p class="ist-hint">Cerca sulla Gazzetta Ufficiale, sui lavori parlamentari delle proposte di legge e sul motore federato regionale di Normattiva.</p>
         </form>
       </section>
     </div>
@@ -144,7 +144,7 @@
     {% elif indice %}
     <nav class="breadcrumb solo-pagina" aria-label="Percorso"><a href="/">Norma Express</a><span aria-hidden="true">›</span><span aria-current="page">{{ indice.atto_nome }}</span></nav>
     <section class="card hub solo-pagina" aria-labelledby="hub-title">
-      <span class="badge badge-official">Indice · Normattiva</span>
+      <span class="badge badge-official">Indice da Normattiva</span>
       <h1 id="hub-title">{{ indice.h1 }}</h1>
       <p class="hub-sub">{{ indice.totale }} articoli{% if indice.act_title %} · {{ indice.act_title }}{% endif %}. Ogni articolo apre il testo vigente tratto da Normattiva.</p>
       {% for g in indice.gruppi %}
@@ -179,7 +179,7 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21h16M5 21V10M9 21V10M15 21V10M19 21V10M3 10h18L12 3z"/></svg>
           </span>
           <div class="card-head-txt">
-            <span class="badge badge-official">Parlamento · proposte di legge</span>
+            <span class="badge badge-official">Proposte di legge in Parlamento</span>
             <h2>Lavori parlamentari</h2>
           </div>
         </header>
@@ -192,7 +192,7 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>
           </span>
           <div class="card-head-txt">
-            <span class="badge badge-official">Normattiva · federato regionale</span>
+            <span class="badge badge-official">Federato regionale di Normattiva</span>
             <h2>Legislazione regionale</h2>
           </div>
         </header>
@@ -210,7 +210,7 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h11l5 5v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M14 4v6h6"/><path d="M8 13h8M8 17h5"/></svg>
           </span>
           <div class="card-head-txt">
-            <span class="badge badge-official">Testo vigente · Normattiva</span>
+            <span class="badge badge-official">Testo vigente da Normattiva</span>
             {% if pagina %}<h1 id="art-title">{{ pagina.h1 }}</h1>{% else %}<h2 id="art-title">Articolo</h2>{% endif %}
           </div>
         </header>
@@ -250,11 +250,11 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h16M4 19h10"/><circle cx="20" cy="19" r="1.4" fill="currentColor" stroke="none"/></svg>
           </span>
           <div class="card-head-txt">
-            <span class="badge badge-official">Testo vigente · Normattiva</span>
+            <span class="badge badge-official">Testo vigente da Normattiva</span>
             <h2 id="index-title">Indice della legge</h2>
           </div>
         </header>
-        <p class="index-hint">Clicca una voce per aprire il testo dell'articolo con interpretazione e giurisprudenza.</p>
+        <p class="index-hint">Apri una voce per leggere il testo dell'articolo, con interpretazione e giurisprudenza.</p>
         <div id="index-body"></div>
         <a id="index-link" class="src-link" target="_blank" rel="noopener">Apri la legge su Normattiva
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
@@ -268,7 +268,7 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7 3 13a3 3 0 0 0 6 0L7 7"/><path d="M17 7l-2 6a3 3 0 0 0 6 0l-2-6"/><path d="M8 21h8"/></svg>
           </span>
           <div class="card-head-txt">
-            <span class="badge badge-web">Massime della Cassazione · Brocardi</span>
+            <span class="badge badge-web">Massime della Cassazione, da Brocardi</span>
             <h2>Giurisprudenza e orientamento</h2>
           </div>
         </header>
@@ -284,7 +284,7 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7a4 4 0 0 1 4 4c0 1.6-.9 2.4-1.7 3.1-.6.6-1.3 1.1-1.3 1.9M12 19h.01"/><circle cx="12" cy="12" r="9"/></svg>
           </span>
           <div class="card-head-txt">
-            <span class="badge badge-web">Sintesi · da verificare</span>
+            <span class="badge badge-web">Sintesi da verificare</span>
             <h2>Interpretazione e giurisprudenza</h2>
           </div>
         </header>
@@ -346,10 +346,10 @@
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.1 9a3 3 0 1 1 4.5 2.6c-.8.5-1.6 1.1-1.6 2.1M12 17.5h.01"/><circle cx="12" cy="12" r="9.5"/></svg>
           </span>
           <div class="card-head-txt">
-            <h2>Approfondisci con una domanda</h2>
+            <h2>Fai una domanda</h2>
           </div>
         </header>
-        <p class="domande-hint">Fai una domanda sull'argomento: la risposta è estratta da fonti reali, con i rimandi per consultarle.</p>
+        <p class="domande-hint">La risposta riporta i passaggi trovati nelle fonti, con il link a ciascuna. Niente di generato.</p>
         <form id="form-domanda" autocomplete="off">
           <label class="sr-only" for="domanda">La tua domanda</label>
           <div class="input-row">
@@ -366,16 +366,16 @@
     <!-- Contenuto statico indicizzabile: spiega lo strumento a utenti e motori di ricerca -->
     <section id="about" class="about" aria-labelledby="about-title">
       <h2 id="about-title">Come funziona Norma Express</h2>
-      <p>Scrivi un riferimento normativo — ad esempio <em>art. 2043 codice civile</em>, <em>art. 1 legge 241/1990</em> o <em>art. 18 statuto dei lavoratori</em> — oppure una richiesta libera. Norma Express restituisce in pochi secondi:</p>
+      <p>Scrivi un riferimento normativo, per esempio <em>art. 2043 codice civile</em> o <em>art. 18 statuto dei lavoratori</em>, oppure descrivi il caso a parole tue. La risposta arriva divisa in tre parti, sempre le stesse.</p>
       <ol>
-        <li><strong>Il testo dell'articolo</strong>, nella versione vigente, preso da <strong>Normattiva</strong>, la banca dati ufficiale della legislazione italiana. Gli articoli abrogati sono segnalati e puoi aprire il testo a una data passata (multivigenza).</li>
-        <li><strong>L'interpretazione</strong>: passaggi estratti da fonti web reali, ognuno con il link alla pagina da cui proviene. Nessun testo è generato dall'intelligenza artificiale.</li>
-        <li><strong>La giurisprudenza</strong>: massime e sentenze della Corte di Cassazione e della Corte costituzionale, con i collegamenti alle banche dati pubbliche.</li>
+        <li>Il testo dell'articolo nella versione vigente, preso da Normattiva, la banca dati ufficiale della legislazione italiana. Gli articoli abrogati sono segnalati, e il testo si può leggere anche a una data passata.</li>
+        <li>Le interpretazioni, estratte da pagine web reali: ogni passaggio porta il link alla pagina da cui viene. Nessun testo è scritto da un'intelligenza artificiale.</li>
+        <li>La giurisprudenza, cioè massime e sentenze di Cassazione e Corte costituzionale, con i collegamenti alle banche dati pubbliche.</li>
       </ol>
       <h3>Cosa puoi cercare</h3>
       <p>Codice civile, codice penale, codice di procedura civile e penale, Costituzione, leggi, decreti legislativi, decreti-legge e D.P.R. Se la ricerca non indica un articolo preciso, viene mostrato l'indice della legge. La sezione <em>Fonti istituzionali</em> cerca su Gazzetta Ufficiale, lavori parlamentari di Camera e Senato e legislazione regionale.</p>
       <h3>Fonti gratuite e verificabili</h3>
-      <p>Lo strumento usa solo fonti ad accesso libero e mostra sempre da dove arriva ogni informazione. È uno strumento informativo: non sostituisce il parere di un professionista.</p>
+      <p>Qui si usano solo fonti ad accesso libero, e ogni risultato porta con sé il link alla pagina da cui viene. Resta uno strumento informativo: non sostituisce il parere di un professionista.</p>
     </section>
     {% if not doc %}
     <section id="codici" class="about codici" aria-labelledby="codici-title">
@@ -387,7 +387,7 @@
   </main>
 
   <footer class="site-foot">
-    <p>Testo degli articoli: <strong>Normattiva</strong>. Interpretazioni e giurisprudenza: ricerca web su fonti terze, <strong>da verificare</strong>. Strumento informativo, non costituisce parere legale.</p>
+    <p>Il testo degli articoli viene da Normattiva. Interpretazioni e giurisprudenza vengono da ricerche su fonti terze e vanno verificate. Strumento informativo, non è un parere legale.</p>
   </footer>
 </div>
 

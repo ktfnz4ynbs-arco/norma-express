@@ -110,7 +110,7 @@ const menoMovimento = () => {
 };
 const portaInVista = (el) => {
   if (!el) return;
-  if (window.AttiPonte && AttiPonte.scorri(el)) return;   // in Athena scorre la pagina che ospita
+  if (window.AttiPonte && AttiPonte.scorri(el)) return;   // in Astrea scorre la pagina che ospita
   el.scrollIntoView({ behavior: menoMovimento() ? "auto" : "smooth", block: "start" });
 };
 /* La dissolvenza segnala che e' arrivato qualcosa di nuovo, quindi va rimessa
@@ -704,7 +704,7 @@ function esc(s) {
 /* --- Deep-link & modalità incorporata (embed) ---
    Permette di aprire l'app già su una ricerca precisa (?q=...) e in versione
    compatta (?embed=1). Serve per incorporarla DAL VIVO in un iframe (es. la
-   scheda "Fonti Normattiva" di Athena, pre-caricata sulla norma del
+   scheda "Fonti Normattiva" di Astrea, pre-caricata sulla norma del
    caso): così l'incorporamento resta sempre allineato a questa app e ogni
    miglioria di Norma Express vi appare automaticamente. */
 window.addEventListener("DOMContentLoaded", function initFromUrl() {

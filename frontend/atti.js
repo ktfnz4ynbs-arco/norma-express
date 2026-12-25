@@ -85,7 +85,7 @@
           <button type="button" class="go" id="atto-word">Scarica per Word</button>
           <button type="button" class="btn-ghost" id="atto-copia">Copia</button>
           <button type="button" class="btn-ghost" id="atto-stampa">Stampa o PDF</button>
-          <button type="button" class="btn-ghost" id="atto-athena"${ospite ? "" : " hidden"}>Rivedi in Athena</button>
+          <button type="button" class="btn-ghost" id="atto-athena"${ospite ? "" : " hidden"}>Rivedi in Astrea</button>
           <button type="button" class="btn-ghost" id="atto-rifai" hidden>Ricomponi dai campi</button>
         </div>
         <p id="atto-esito" class="copia-esito" role="status"></p>
@@ -177,14 +177,15 @@
     else if (b.dataset.ctx === "atti" && !box.innerHTML.trim()) mostraScelta("");
   });
 
-  /* --- Ponte con Athena (postMessage) ---
-     Contratto, da cambiare solo da entrambi i lati:
-     Athena -> qui: {app:"athena", tipo:"profilo", sessione, nome, qualifica, sede}
+  /* --- Ponte con Astrea (postMessage) ---
+     Contratto, da cambiare solo da entrambi i lati ("athena" e' il nome precedente
+     dell'app: resta come identificativo tecnico, non si vede):
+     Astrea -> qui: {app:"athena", tipo:"profilo", sessione, nome, qualifica, sede}
                     {app:"athena", tipo:"tema", tema:"giorno"|"sera"}
                     {app:"athena", tipo:"apri", vista:"norma"|"atti", q, richiesta, atto}
-     qui -> Athena: {app:"norma-express", tipo:"pronto"|"altezza"|"scorri"|"vista"|"atto"}
+     qui -> Astrea: {app:"norma-express", tipo:"pronto"|"altezza"|"scorri"|"vista"|"atto"}
      Il testo dell'atto va SOLO a un'origine in elenco e solo su clic dell'utente. */
-  const ORIGINI = /^(https:\/\/(athena-assistente|dap-assistant)\.vercel\.app|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
+  const ORIGINI = /^(https:\/\/(astrea-assistente|athena-assistente|dap-assistant)\.vercel\.app|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
   const incorporata = window.parent !== window;
   var ospite = "";
   function invia(m, dove) { if (incorporata) window.parent.postMessage(Object.assign({ app: "norma-express" }, m), dove || "*"); }
@@ -194,7 +195,7 @@
     if (!ospite) { ospite = e.origin; const b = $("#atto-athena"); if (b) b.hidden = false; misura(); }
     if (m.tipo === "tema") document.documentElement.dataset.athena = m.tema === "sera" ? "sera" : "giorno";
     else if (m.tipo === "profilo") {
-      // Sessione diversa = in Athena e' uscito un utente: i suoi dati non vanno mostrati al prossimo.
+      // Sessione diversa = in Astrea e' uscito un utente: i suoi dati non vanno mostrati al prossimo.
       if (m.sessione && dati.sessione !== m.sessione) {
         if (dati.sessione) { box.innerHTML = ""; aperto = null; $("#qa").value = ""; dati = {}; }
         dati.sessione = m.sessione;

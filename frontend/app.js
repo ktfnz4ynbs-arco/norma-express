@@ -676,7 +676,7 @@ function esc(s) {
 /* --- Deep-link & modalità incorporata (embed) ---
    Permette di aprire l'app già su una ricerca precisa (?q=...) e in versione
    compatta (?embed=1). Serve per incorporarla DAL VIVO in un iframe (es. la
-   scheda "Fonti Normattiva" di POL·PEN Assistant, pre-caricata sulla norma del
+   scheda "Fonti Normattiva" di Athena, pre-caricata sulla norma del
    caso): così l'incorporamento resta sempre allineato a questa app e ogni
    miglioria di Norma Express vi appare automaticamente. */
 (function initFromUrl() {

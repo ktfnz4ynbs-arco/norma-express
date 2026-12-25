@@ -619,3 +619,83 @@ body.has-results .codici, body.embed .codici { display: none; }
   .hit-sum,
   .massima { animation: none; }
 }
+
+/* --- Istanze e reclami --- */
+.field textarea, .atto-testo { width: 100%; font: inherit; font-size: 16px; line-height: 1.5; padding: 11px 12px;
+  color: var(--ink); background: var(--bg-2); border: 1.5px solid var(--line-strong); border-radius: 10px; resize: vertical; }
+.field textarea:focus, .atto-testo:focus { outline: none; border-color: var(--navy); box-shadow: 0 0 0 4px rgba(198,154,84,.16); }
+.field textarea::placeholder, .field input::placeholder { color: var(--ink-faint); }
+#form-atti .go { margin-top: 12px; }
+.atti-h { font-family: "Fraunces", Georgia, serif; font-weight: 600; font-size: 22px; line-height: 1.25; color: var(--navy); margin: 0 0 8px; }
+.atti-quando { margin: 0 0 12px; font-size: 15px; color: var(--ink-soft); }
+.atti-lista { list-style: none; margin: 0; padding: 0; }
+.atti-lista li + li { border-top: 1px solid var(--line); }
+.atto-voce { display: block; width: 100%; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; padding: 13px 4px; cursor: pointer; }
+.atto-voce strong { display: block; color: var(--navy); font-weight: 600; }
+.atto-voce span { display: block; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
+.atto-voce:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.atto-voce:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.atti-altri { margin-top: 14px; }
+.atti-altri summary { cursor: pointer; font-weight: 600; color: var(--navy); padding: 10px 4px; }
+.atti-indietro { margin: 0 0 14px; }
+.atti-norme { list-style: none; margin: 0 0 14px; padding: 0; font-size: 14px; color: var(--ink-soft); }
+.atti-norme li { padding: 4px 0; }
+.atti-norme .src-link { margin-top: 0; font-size: 14px; }
+.atti-norme .abrogata { color: var(--warn-ink); font-weight: 700; }
+.atti-note { margin: 0 0 16px; padding-left: 18px; font-size: 14.5px; line-height: 1.55; }
+.atti-note li + li { margin-top: 6px; }
+.atti-scadenza { margin: 0 0 16px; padding: 10px 14px; border-radius: 10px; font-weight: 600; font-size: 14.5px; color: var(--official); background: var(--official-bg); }
+.atti-scadenza.scaduto { color: var(--warn-ink); background: var(--warn-bg); border: 1px solid var(--warn-line); }
+.atti-gruppo { border: 0; margin: 0 0 18px; padding: 0; min-width: 0; }
+.atti-gruppo legend { font-weight: 600; font-size: 16px; padding: 0; margin-bottom: 10px; color: var(--ink); }
+.atti-campi { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
+.atti-campi .largo { grid-column: 1 / -1; }
+.atti-campi label { font-size: 14px; }
+.atti-campi label span { font-weight: 400; }
+.atti-campi input[type="date"] { min-height: 48px; -webkit-appearance: none; appearance: none; }
+.atto-testo { font-family: Georgia, "Times New Roman", serif; line-height: 1.6; background: var(--surface); }
+.atti-azioni { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.atti-azioni .btn-ghost { margin-top: 0; min-height: 44px; }
+.disclaimer-min .src-btn { margin: 0 0 0 6px; font-size: 12.5px; }
+body.ctx-atti .about, body.ctx-atti .codici { display: none; }
+.altezza-piena, .altezza-piena body { overflow-y: hidden; }
+#atto-stampabile { display: none; }
+@media (max-width: 620px) {
+  .context-nav { display: flex; }
+  .ctx-tab { flex: 1; padding: 8px 6px; line-height: 1.25; }
+  .atti-campi { grid-template-columns: minmax(0, 1fr); }
+}
+@media print {
+  #card-atti { display: none !important; }
+  body.stampa-atto > *:not(#atto-stampabile) { display: none !important; }
+  body.stampa-atto #atto-stampabile { display: block; color: #000; font: 12pt/1.5 "Times New Roman", serif; }
+  #atto-stampabile p { margin: 0; }
+  #atto-stampabile .t { text-align: center; font-weight: 700; }
+  #atto-stampabile .o { font-weight: 700; }
+}
+
+/* In embed il pannello stava fuori dal bordo dell'hero (overflow nascosto): si tagliava. */
+body.embed .search-panel { margin-bottom: 0; }
+
+/* --- Dentro Athena: stessi colori dell'app che ospita, niente testata propria.
+   Si attiva solo dopo il saluto di Athena (vedi atti.js). I valori sono i token di Athena. */
+html[data-athena] { --navy: #24336e; --navy-700: #24336e; --navy-800: #24336e; --gold: #34489e; --gold-2: #34489e; --gold-soft: #cddbeb;
+  --bg: #e3eef9; --bg-2: #eef4fb; --surface: #fff; --ink: #141a2e; --ink-soft: #44506b; --ink-faint: #57627d; --line: #cddbeb; --line-strong: #b4c6dc;
+  --official: #1f7a4d; --official-bg: #e7f3ec; --web: #7d5f17; --web-bg: #f6efe0; --radius: 8px; --shadow: none; --shadow-lg: none; --shadow-sm: none;
+  --warn-ink: #7d5f17; --warn-bg: #f6efe0; --warn-line: #dec593; color-scheme: light; }
+html[data-athena="sera"] { --navy: #a9b8f0; --navy-700: #34489e; --navy-800: #34489e; --gold: #8fa8ff; --gold-2: #a9b8f0; --gold-soft: #34507c;
+  --bg: #0a1730; --bg-2: #0d1c37; --surface: #11223f; --ink: #e8edf6; --ink-soft: #a9b4cc; --ink-faint: #8f9bb6; --line: #22365a; --line-strong: #34507c;
+  --official: #3fb950; --official-bg: #0d2a22; --web: #d29922; --web-bg: #2a2008; --warn-ink: #d29922; --warn-bg: #2a2008; --warn-line: #5a3e00; color-scheme: dark; }
+html[data-athena] .hero { background: none; padding: 0; overflow: visible; }
+html[data-athena] .hero-glow { display: none; }
+html[data-athena] main { padding: 16px 0 0; }
+html[data-athena] .site-foot { padding-left: 0; padding-right: 0; }
+html[data-athena] .context-nav { background: var(--surface); border-color: var(--line); border-radius: 8px; }
+html[data-athena] .ctx-tab { color: var(--ink-soft); border-radius: 6px; }
+html[data-athena] .ctx-tab.active { background: var(--navy-700); color: #fff; }
+html[data-athena] .ctx-tab:focus-visible { outline-color: var(--gold); }
+html[data-athena] .go { background: var(--navy-700); color: #fff; box-shadow: none; }
+html[data-athena] .card-article { border-top: 1px solid var(--line); }
+@media (max-width: 620px) { html[data-athena] .card, html[data-athena] .search-panel { padding: 16px; } }
+.atti-azioni .go { order: 0; }
+.atti-norme .src-btn, .atti-indietro, .disclaimer-min .src-btn { padding-left: 0; padding-right: 0; }

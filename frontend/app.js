@@ -55,9 +55,12 @@ document.querySelectorAll(".ctx-tab").forEach((t) => {
       x.classList.remove("active"); x.setAttribute("aria-pressed", "false");
     });
     t.classList.add("active"); t.setAttribute("aria-pressed", "true");
-    const ist = t.dataset.ctx === "ist";
-    $("#panel-norma").classList.toggle("hidden", ist);
-    $("#panel-ist").classList.toggle("hidden", !ist);
+    const ctx = t.dataset.ctx;
+    $("#panel-norma").classList.toggle("hidden", ctx !== "norma");
+    $("#panel-ist").classList.toggle("hidden", ctx !== "ist");
+    $("#panel-atti").classList.toggle("hidden", ctx !== "atti");
+    document.body.classList.toggle("ctx-atti", ctx === "atti");
+    $("#results-atti").hidden = ctx !== "atti";     // la bozza aperta resta com'era
     // nascondi i risultati dell'altro contesto
     resultsEl.hidden = true;
     $("#results-ist").hidden = true;
@@ -107,6 +110,7 @@ const menoMovimento = () => {
 };
 const portaInVista = (el) => {
   if (!el) return;
+  if (window.AttiPonte && AttiPonte.scorri(el)) return;   // in Athena scorre la pagina che ospita
   el.scrollIntoView({ behavior: menoMovimento() ? "auto" : "smooth", block: "start" });
 };
 /* La dissolvenza segnala che e' arrivato qualcosa di nuovo, quindi va rimessa
@@ -228,6 +232,7 @@ async function mostraRisultati(payload, art, scroll, fontiPromise, seq) {
   try {
     if (!scroll && art.article) renderVigenza(art.article);   // pagina: il resto e' gia' nell'HTML
     currentLabel = art.label || "";
+    if (window.AttiUI) AttiUI.collegati(payload.query || "", currentLabel);
     caricaGiuriDb(payload, seq);     // indipendente: non aspetta ne' blocca le fonti web
     $("#sintesi-body").innerHTML =
       '<div class="digest"><div class="digest-unified provisional"><span class="spinner" aria-hidden="true"></span>Sto sintetizzando interpretazione e giurisprudenza…</div>' +
@@ -702,7 +707,7 @@ function esc(s) {
    scheda "Fonti Normattiva" di Athena, pre-caricata sulla norma del
    caso): così l'incorporamento resta sempre allineato a questa app e ogni
    miglioria di Norma Express vi appare automaticamente. */
-(function initFromUrl() {
+window.addEventListener("DOMContentLoaded", function initFromUrl() {
   const pre = document.getElementById("articolo-iniziale");
   if (pre) {
     try {
@@ -720,8 +725,10 @@ function esc(s) {
     $("#q").value = q;
     daIndirizzo = true;
     formFree.requestSubmit();
+  } else if (window.AttiUI) {
+    AttiUI.daIndirizzo(params);      // ?vista=atti oppure ?atto=<modello>
   }
-})();
+});
 
 
 /* Copia citazione: solo cio' che la scheda mostra (titolo, fonte, link, data). */

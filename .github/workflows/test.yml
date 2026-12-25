@@ -30,3 +30,6 @@ jobs:
       # fixture monkeypatch e non ha un avvio da script: prima non girava in CI).
       - name: Test (senza rete)
         run: python -m pytest backend -q
+
+      - name: Test dei modelli di istanze e reclami
+        run: node --test frontend-test/*.test.js

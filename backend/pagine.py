@@ -42,12 +42,12 @@ _TPL_HASH = hashlib.sha256((FRONTEND / "index.html").read_bytes()).hexdigest()[:
 
 
 def _versione_asset() -> str:
-    """Impronta di style.css + app.js: finisce nell'URL (?v=) e nell'ETag delle pagine.
+    """Impronta di CSS e JS: finisce nell'URL (?v=) e nell'ETag delle pagine.
     Con l'URL che cambia al cambiare del file, il browser puo' tenere CSS e JS per un
     anno senza ricontrollarli (vedi app.AssetRicontrollati) e dopo un deploy vede subito
     la versione nuova."""
     h = hashlib.sha256()
-    for nome in ("style.css", "app.js"):
+    for nome in ("style.css", "app.js", "atti-modelli.js", "atti.js"):
         f = FRONTEND / nome
         if f.exists():
             h.update(f.read_bytes())
@@ -131,7 +131,7 @@ def render_home(request: Request):
             return RedirectResponse(dest, status_code=302)
     # Le pagine di ricerca (?q=) e l'incorporamento (?embed=1) non vanno indicizzate:
     # sono risultati dinamici, duplicati della home per Google.
-    robots = "noindex, follow" if (p.get("q") or p.get("embed")) else "index, follow"
+    robots = "noindex, follow" if any(p.get(k) for k in ("q", "embed", "vista", "atto")) else "index, follow"
     return render(request, robots=robots)
 
 

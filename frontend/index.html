@@ -68,6 +68,7 @@
       <nav class="context-nav" aria-label="Contesto">
         <button type="button" class="ctx-tab active" data-ctx="norma" aria-pressed="true">Ricerca norma</button>
         <button type="button" class="ctx-tab" data-ctx="ist" aria-pressed="false">Fonti istituzionali</button>
+        <button type="button" class="ctx-tab" data-ctx="atti" aria-pressed="false">Istanze e reclami</button>
       </nav>
 
       <section class="search-panel" id="panel-norma" aria-label="Ricerca">
@@ -122,6 +123,18 @@
         </form>
       </section>
 
+      <!-- Pannello: Istanze e reclami -->
+      <section class="search-panel hidden" id="panel-atti" aria-label="Istanze e reclami">
+        <form id="form-atti" class="search-form" autocomplete="off">
+          <div class="field">
+            <label for="qa">Che cosa ti serve?</label>
+            <textarea id="qa" name="qa" rows="3" placeholder="Es. «Ho chiesto copia di un verbale e non mi hanno risposto»"></textarea>
+          </div>
+          <button type="submit" class="go full">Trova il modello</button>
+          <p class="ist-hint">Quello che scrivi resta nel tuo browser. I modelli sono scritti a mano, con le norme citate.</p>
+        </form>
+      </section>
+
       <!-- Pannello ricerca: Fonti istituzionali -->
       <section class="search-panel hidden" id="panel-ist" aria-label="Fonti istituzionali">
         <form id="form-ist" class="search-form" autocomplete="off">
@@ -156,6 +169,9 @@
       <p class="fonte-nota">Indice tratto da Normattiva il {{ indice.data_estrazione }}.{% if indice.permalink %} <a href="{{ indice.permalink }}" target="_blank" rel="noopener">Apri l'atto su Normattiva</a>.{% endif %}</p>
     </section>
     {% endif %}
+
+    <!-- Istanze e reclami: scelta del modello, compilazione, testo -->
+    <section id="results-atti" class="results" hidden></section>
 
     <!-- Risultati: Fonti istituzionali -->
     <section id="results-ist" class="results" hidden>
@@ -241,6 +257,12 @@
           {% if pagina.nav.succ %}<a rel="next" href="/{{ pagina.atto_slug }}/art-{{ pagina.nav.succ }}">Art. {{ pagina.nav.succ|replace('-', ' ') }} →</a>{% else %}<span></span>{% endif %}
         </nav>
         {% endif %}
+      </article>
+
+      <!-- Atti collegati alla ricerca -->
+      <article class="card hidden" id="card-atti">
+        <h2 class="atti-h">Atti che puoi compilare</h2>
+        <div id="card-atti-body"></div>
       </article>
 
       <!-- Indice della legge (ricerca per parole chiave) -->
@@ -374,6 +396,8 @@
       </ol>
       <h3>Cosa puoi cercare</h3>
       <p>Codice civile, codice penale, codice di procedura civile e penale, Costituzione, leggi, decreti legislativi, decreti-legge e D.P.R. Se la ricerca non indica un articolo preciso, viene mostrato l'indice della legge. La sezione <em>Fonti istituzionali</em> cerca su Gazzetta Ufficiale, lavori parlamentari di Camera e Senato e legislazione regionale.</p>
+      <h3>Istanze e reclami</h3>
+      <p>Descrivi il problema e scegli il modello: accesso agli atti, sollecito, autotutela, ricorso gerarchico, causa di servizio, legge 104, multa, garanzia, recesso e altri. Compili i campi e scarichi il testo per Word o lo stampi. I dati restano nel tuo browser.</p>
       <h3>Fonti gratuite e verificabili</h3>
       <p>Qui si usano solo fonti ad accesso libero, e ogni risultato porta con sé il link alla pagina da cui viene. Resta uno strumento informativo: non sostituisce il parere di un professionista.</p>
     </section>
@@ -392,6 +416,8 @@
 </div>
 
 {% if pagina %}<script type="application/json" id="articolo-iniziale">{{ pagina.iniziale|tojson }}</script>
-{% endif %}<script src="/assets/app.js?v={{ ASSET_V }}"></script>
+{% endif %}<script src="/assets/atti-modelli.js?v={{ ASSET_V }}"></script>
+<script src="/assets/app.js?v={{ ASSET_V }}"></script>
+<script src="/assets/atti.js?v={{ ASSET_V }}"></script>
 </body>
 </html>

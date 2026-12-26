@@ -6,6 +6,7 @@ venv/
 .DS_Store
 *.log
 scratch/
-.claude/
+.claude/*
+!.claude/agents/
 # cache SQLite delle pagine (in produzione: volume Railway, DATA_DIR)
 data/

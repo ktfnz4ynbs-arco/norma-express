@@ -30,6 +30,15 @@ I testi del sito seguono la skill `scrittura-umana` e quella di frontend design.
   tipi di contenuto diversi, quindi sono informazione, non decorazione.
 - **Trattino lungo** solo nei titoli di pagina e dove separa label e rubrica di un articolo,
   mai come pausa retorica in una frase.
+- **La rubrica dell'articolo va in grassetto** (2026-12-30, chiesto dal proprietario). Nei
+  titoli "Art. 2043 Codice civile — Risarcimento per fatto illecito" il numero serve a
+  trovare l'articolo, la rubrica a capire di cosa parla: pesi diversi, 600 e 700. Vale per
+  l'`<h1>` della pagina articolo (`pagine.py` espone `h1_rif` e `h1_rubrica`; `h1` resta
+  testo semplice perche' finisce nel JSON-LD), per il titolo caricato dalla ricerca
+  (`titoloConRubrica()` in `app.js`) e per l'`h3` della scheda Brocardi. Non e' il
+  "grassetto su una parola del titolo" che la guida di design sconsiglia: qui separa due
+  informazioni diverse. `textContent` resta il titolo intero, quindi "Copia citazione" non
+  cambia.
 - **L'interfaccia parla come interfaccia**: "Nessun passaggio pertinente", non "Non ho trovato".
   Un messaggio di vuoto dice anche cosa si puo' fare.
 

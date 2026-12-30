@@ -227,7 +227,7 @@
           </span>
           <div class="card-head-txt">
             <span class="badge badge-official">Testo vigente da Normattiva</span>
-            {% if pagina %}<h1 id="art-title">{{ pagina.h1 }}</h1>{% else %}<h2 id="art-title">Articolo</h2>{% endif %}
+            {% if pagina %}<h1 id="art-title">{{ pagina.h1_rif }}{% if pagina.h1_rubrica %} — <strong>{{ pagina.h1_rubrica }}</strong>{% endif %}</h1>{% else %}<h2 id="art-title">Articolo</h2>{% endif %}
           </div>
         </header>
         {% if pagina %}

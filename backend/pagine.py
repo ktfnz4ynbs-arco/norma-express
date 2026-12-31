@@ -355,7 +355,11 @@ def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
     rub = rubrica(a.get("article_heading", ""), a.get("text", ""),
                   riga=atto.slug != "costituzione")
     nome_art = f"Art. {art} {atto.abbr}"
-    h1 = f"Art. {art} {atto.nome}" + (f" — {rub}" if rub else "")
+    # `h1` resta testo semplice: finisce anche nel JSON-LD, dove il markup non
+    # va. Il riferimento e la rubrica viaggiano anche separati, cosi' il
+    # template puo' dare alla rubrica un peso diverso senza spezzare il titolo.
+    h1_rif = f"Art. {art} {atto.nome}"
+    h1 = h1_rif + (f" — {rub}" if rub else "")
     # Senza rubrica (Costituzione, articoli senza titolo): nome completo dell'atto e
     # "testo vigente", che e' cio' che la pagina garantisce. Mai una rubrica inventata.
     title = (nome_art + f" — {_taglia(rub, 58 - len(nome_art))}") if rub else \
@@ -397,7 +401,7 @@ def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
         "title_og": title,
         "description": _taglia(("Articolo abrogato. " if a.get("abrogato") else "") +
                                (a.get("text") or ""), 155),
-        "h1": h1, "atto_nome": atto.nome, "atto_slug": atto.slug, "articolo": art,
+        "h1": h1, "h1_rif": h1_rif, "h1_rubrica": rub, "atto_nome": atto.nome, "atto_slug": atto.slug, "articolo": art,
         "query": query, "a": a, "meta": meta, "data_estrazione": _data_it(fetched_at),
         "testo_html": testo_con_rinvii(a.get("text") or "", atto, art,
                                        set((idx or {}).get("nums", []))),

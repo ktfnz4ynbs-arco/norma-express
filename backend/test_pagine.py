@@ -118,7 +118,9 @@ def test_200_testo_nell_html_senza_javascript():
     r = client.get("/codice-civile/art-2043")
     assert r.status_code == 200
     assert TESTO in r.text                       # il testo e' nell'HTML iniziale
-    assert "<h1 id=\"art-title\">Art. 2043 Codice civile — Risarcimento per fatto illecito</h1>" in r.text
+    # La rubrica e' in grassetto: si distingue dal riferimento, che e' il numero.
+    assert ("<h1 id=\"art-title\">Art. 2043 Codice civile — "
+            "<strong>Risarcimento per fatto illecito</strong></h1>") in r.text
     assert "<title>Art. 2043 c.c. — Risarcimento per fatto illecito</title>" in r.text
     assert 'rel="canonical" href="http://testserver/codice-civile/art-2043"' in r.text
     assert 'content="index, follow"' in r.text

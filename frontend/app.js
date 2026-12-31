@@ -409,6 +409,14 @@ function renderFonti(hits, stato) {
   box.innerHTML = `<ul class="fonti-list numbered">${items}</ul>`;
 }
 
+/* Divide al primo " — ": prima il riferimento, poi la rubrica in grassetto.
+   Senza trattino il titolo resta com'e'. */
+function titoloConRubrica(titolo) {
+  const i = titolo.indexOf(" — ");
+  if (i < 0) return esc(titolo);
+  return `${esc(titolo.slice(0, i))} — <strong>${esc(titolo.slice(i + 3))}</strong>`;
+}
+
 function renderArticle(a) {
   $("#card-index").classList.add("hidden");
   const card = $("#card-article");
@@ -416,7 +424,11 @@ function renderArticle(a) {
   card.classList.remove("hidden");
 
   const title = a.article_heading || a.query_label || a.act_title || "Articolo";
-  $("#art-title").textContent = title;
+  /* "Art. 2043 — Risarcimento per fatto illecito": il numero serve a trovarlo,
+     la rubrica a capire di cosa parla. In grassetto solo la seconda, cosi' si
+     distinguono a colpo d'occhio. textContent del titolo resta il testo intero,
+     quindi "Copia citazione" non cambia. */
+  $("#art-title").innerHTML = titoloConRubrica(title);
 
   const meta = [];
   if (a.act_title) meta.push(metaItem("Atto", a.act_title));
@@ -841,7 +853,7 @@ function renderGiuriDb(d, payload, seq) {
       : "";
     const agg = a.aggiornato_al ? ` · scheda aggiornata al ${esc(a.aggiornato_al)}` : "";
     return `<section class="giuridb-art">
-      <h3><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.label)}${a.rubrica ? " — " + esc(a.rubrica) : ""}</a></h3>
+      <h3><a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.label)}${a.rubrica ? " — <strong>" + esc(a.rubrica) + "</strong>" : ""}</a></h3>
       <p class="giuridb-meta">${a.massime.length} di ${a.pertinenti} massime${d.tema ? " pertinenti" : ""} mostrate${agg}</p>
       ${sintesi ? `<ul class="giuridb-sintesi">${sintesi}</ul>` : ""}
       ${latino}

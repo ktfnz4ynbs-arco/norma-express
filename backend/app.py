@@ -62,8 +62,11 @@ async def tempi(request: Request, call_next):
     resp = await call_next(request)
     ms = (time.perf_counter() - t) * 1000
     resp.headers["Server-Timing"] = f"app;dur={ms:.0f}"
-    if request.url.path.startswith("/api/") and ms > 3000:
-        log.warning("lento: %s %.0f ms", request.url.path, ms)
+    if request.url.path.startswith("/api/"):
+        # Le risposte /api/ (anche i contenuti di Brocardi) non vanno mai in un indice.
+        resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+        if ms > 3000:
+            log.warning("lento: %s %.0f ms", request.url.path, ms)
     return resp
 
 

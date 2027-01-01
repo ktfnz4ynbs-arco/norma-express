@@ -594,3 +594,10 @@ def test_articoli_citati_rubrica_solo_se_gia_in_cache_e_nessun_blocco_senza_rinv
     _setup()                                             # TESTO senza rinvii
     client.get("/codice-civile/art-2043"); _drena()
     assert "art-collegati" not in client.get("/codice-civile/art-2043").text
+
+
+def test_api_mai_indicizzabile():
+    """I contenuti di Brocardi arrivano solo da /api/: noindex + Disallow, mai nell'HTML delle pagine."""
+    assert "Disallow: /api/" in client.get("/robots.txt").text
+    assert client.get("/api/health").headers.get("x-robots-tag") == "noindex, nofollow"
+    assert client.post("/api/giurisprudenza", json={"query": ""}).headers.get("x-robots-tag") == "noindex, nofollow"

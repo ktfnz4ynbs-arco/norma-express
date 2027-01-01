@@ -449,7 +449,12 @@ function renderArticle(a) {
 
   const body = $("#art-body");
   if (a.ok && a.text) {
-    body.textContent = a.text;
+    /* La rubrica arriva dal server com'e' scritta nel testo: cambia solo il peso,
+       textContent resta identico (copia, stampa, modelli di atto). */
+    const rub = a.rubrica_testo || "";
+    const i = rub ? a.text.indexOf(rub) : -1;
+    if (i < 0) body.textContent = a.text;
+    else body.innerHTML = esc(a.text.slice(0, i)) + "<strong>" + esc(rub) + "</strong>" + esc(a.text.slice(i + rub.length));
     body.classList.remove("empty-note");
   } else {
     body.classList.add("empty-note");

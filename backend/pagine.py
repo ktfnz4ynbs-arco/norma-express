@@ -233,6 +233,25 @@ def rubrica(heading: str, text: str = "", riga: bool = True) -> str:
     return _riga_rubrica(text) if riga else ""
 
 
+_RUB_GREZZA = re.compile(r"^\s*art(?:icolo)?\.?\s*\d+(?:[\s-]*(?:" + _LAT + r"))?\s*\.?\s*"
+                         r"((?:\(\(\s*)?\([^()]{3,160}\)\.?(?:\s*\)\))?)", re.I)
+
+
+def rubrica_testo(text: str, riga: bool = True) -> str:
+    """La rubrica COM'E' SCRITTA nel testo (parentesi e marcatori "((...))" compresi),
+    per metterla in grassetto dentro il testo senza toccarlo. "" se non c'e'."""
+    text = text or ""
+    m = _RUB_GREZZA.match(text)
+    if m:
+        return m.group(1)
+    r = _riga_rubrica(re.sub(r"\(\(|\)\)", "", text)) if riga else ""
+    if r:
+        for x in text.split("\n"):
+            if re.sub(r"\s+", " ", re.sub(r"\(\(|\)\)", "", x)).strip() == r:
+                return x.strip()
+    return ""
+
+
 def _taglia(s: str, n: int) -> str:
     s = re.sub(r"\s+", " ", s or "").strip()
     if len(s) <= n:
@@ -420,8 +439,13 @@ def contesto_pagina(atto: catalogo.Atto, art: str, a: dict, url: str,
     article["page_url"] = catalogo.path_articolo(atto.slug, art)
     article["estratto_il"] = _data_it(fetched_at)
     citati: list = []
-    testo_html = testo_con_rinvii(a.get("text") or "", atto, art,
-                                  set((idx or {}).get("nums", [])), citati)
+    testo, nums = a.get("text") or "", set((idx or {}).get("nums", []))
+    rub_t = rubrica_testo(testo, riga=atto.slug != "costituzione")
+    article["rubrica_testo"] = rub_t
+    prima, rub_t, dopo = testo.partition(rub_t) if rub_t else ("", "", testo)
+    testo_html = testo_con_rinvii(dopo, atto, art, nums, citati)
+    if rub_t:
+        testo_html = Markup("{}<strong>{}</strong>{}").format(prima, rub_t, testo_html)
     return {
         # Google taglia il titolo oltre ~60 caratteri: il marchio va dopo, solo se ci sta.
         "title": f"{title} | Norma Express" if len(title) <= 40 else title,

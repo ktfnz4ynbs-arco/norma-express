@@ -38,7 +38,8 @@ I testi del sito seguono la skill `scrittura-umana` e quella di frontend design.
   (`titoloConRubrica()` in `app.js`) e per l'`h3` della scheda Brocardi. Non e' il
   "grassetto su una parola del titolo" che la guida di design sconsiglia: qui separa due
   informazioni diverse. `textContent` resta il titolo intero, quindi "Copia citazione" non
-  cambia.
+  cambia. Dal 2027-01-01 anche **dentro il testo** (la riga sotto "Art. N"): il server manda
+  `rubrica_testo`, la porzione esatta del testo, e chi mostra il testo la mette in `<strong>`.
 - **L'interfaccia parla come interfaccia**: "Nessun passaggio pertinente", non "Non ho trovato".
   Un messaggio di vuoto dice anche cosa si puo' fare.
 

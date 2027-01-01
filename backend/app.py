@@ -283,6 +283,8 @@ def articolo(q: Query):
     # 1) Riferimento con articolo -> il testo dell'articolo
     if ref and ref.articolo:
         article = _articolo_payload(ref)
+        article["rubrica_testo"] = pagine.rubrica_testo(
+            article.get("text", ""), riga=catalogo.slug_di(ref) != "costituzione")
         page_url = _pagina_articolo(ref) if article.get("ok") else None
         return {"ok": True, "mode": "article", "label": label,
                 "reference_found": True, "article": article, "page_url": page_url,

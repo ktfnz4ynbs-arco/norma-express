@@ -223,7 +223,7 @@ main { max-width: var(--maxw); margin: 0 auto; padding: 82px 20px 0; }
 /* Nei titoli degli articoli il riferimento ("Art. 2043 Codice civile") e la
    rubrica ("Risarcimento per fatto illecito") avevano lo stesso peso: l'occhio
    non li separava. Fraunces arriva a 700, quindi il salto si vede. */
-#art-title strong, .giuridb-art h3 strong { font-weight: 700; }
+#art-title strong, .giuridb-art h3 strong, #art-body > strong { font-weight: 700; }
 
 .card-head h2 {
   font-family: "Fraunces", Georgia, serif; font-weight: 600; font-size: 22px;

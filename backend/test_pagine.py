@@ -322,6 +322,20 @@ def test_rubrica_dal_testo_se_manca_nell_intestazione():
     assert pagine.rubrica("Art. 416-bis", "Art. 416-bis. Associazioni di tipo mafioso") == ""
 
 
+def test_rubrica_testo_e_una_porzione_esatta_del_testo():
+    for t, atteso in [
+        ("Art. 14-bis\n(((Regime di sorveglianza particolare). ))\n((\n1. Possono essere (a) altri.))",
+         "(((Regime di sorveglianza particolare). ))"),
+        ("Art. 2043.\n(Risarcimento per fatto illecito).\nQualunque fatto.", "(Risarcimento per fatto illecito)."),
+        ("Art. 416-bis.\nAssociazioni di tipo mafioso anche straniere\nChiunque fa parte.",
+         "Associazioni di tipo mafioso anche straniere"),
+        ("Art. 3\n((ARTICOLO ABROGATO DAL D.LGS. 1/2000))", ""),
+        ("Art. 5\n1. Il personale (di ruolo) svolge.\n2. Altro.", ""), ("", "")]:
+        r = pagine.rubrica_testo(t)
+        assert r == atteso and r in t, (t, r)
+    assert pagine.rubrica_testo("Art. 21\nTutti hanno diritto\nAltro testo", riga=False) == ""
+
+
 def test_versione_dati_svuota_la_cache_vecchia():
     path = Path(tempfile.mkdtemp(prefix="ne-ver-")) / "c.sqlite"
     st = cache.Store(path, 0)
